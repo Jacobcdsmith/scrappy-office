@@ -332,7 +332,7 @@ down," and "state reset." Fix, cheap:
 
 ### S3-14. Address churn and discovery
 
-DHCP can move the stick; agents hardcoding `192.168.6.181` break silently.
+DHCP can move the stick; agents hardcoding `192.168.1.100` break silently.
 Mitigations: DHCP reservation on the router (document it), advertise via
 NSD/mDNS `_scrappy-office._tcp` with TXT `epoch=`, header already shows
 current IP (but `WifiManager.getConnectionInfo()` is deprecated and returns

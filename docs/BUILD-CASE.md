@@ -157,7 +157,7 @@ Reinstall preserved everything (epoch 3→4).
 
 That night Jacob plugged the Stick into the TV. Wi-Fi had dropped
 (disabled; saved "Sheley House" showing not-in-range); reconnected by
-tapping the saved entry — **192.168.6.181**, RSSI −43, office reachable
+tapping the saved entry — **192.168.1.100**, RSSI −43, office reachable
 on LAN port 8770, clock NTP-corrected, night window correct. Amazon
 heads-up notifications disabled (`heads_up_notifications_enabled 0`,
 Pluto notification appop ignored; reversible). Muse walked over to
@@ -385,7 +385,7 @@ All screenshots captured from the Stick itself (`adb screencap`),
 mailbox, plant, and the Janitor by his supply closet — "Rounds done."*
 
 ![On the TV at night](tv-now.png)
-*On Jacob's TV: night window, moon, green IP pill (192.168.6.181:8770),
+*On Jacob's TV: night window, moon, green IP pill (192.168.1.100:8770),
 Janitor reporting "No mail waiting."*
 
 ![v0.4 — lockers and additive economy](office-screenshot-v04.png)
@@ -428,16 +428,10 @@ UI evaluation captures (2026-12-20, evaluation lane):
   `Jacobcdsmith/scrappy-office` via hog's authenticated GitHub CLI
   (description + topics set); Muse pushed 53 files (root commit
   `e4b5bbb`) and the declutter follow-up (`da7a261`), both verified
-  public on `main`, keystore/APKs/state verified absent. On
-  2026-12-21 PR #1 (Boss's Office media / community kit, merge
-  `e8fcd24`), PR #2 (bounded HTTP queue + byte-exact UTF-8 body,
-  merge `0e15c82`), and PR #3 (security boundary / soak / build-case
-  correction, merge `94e45cb`) landed on `main`; the commit carrying
-  this text brings the full v0.6.2 tree (runner, companion, demo
-  frames, doc corrections) onto `main` and is tagged `v0.6.2`, on
-  Jacob's approval. Held out of the public tree: the debug keystore,
-  APKs, build output, `docs/BOSS-OFFICE-STABILITY-MAP.md`, and the
-  profanity-flagged / show-wife / fuck-it-up frames.
+  public on `main`, keystore/APKs/state verified absent. As of
+  2026-12-21 `main` still ends at `da7a261` (v0.5.1); the v0.6.x tree,
+  runner, and these doc corrections are local/hog-side, ahead of
+  public `main`, and push only on Jacob's say-so (draft PR #1 open).
 - **Chat wake limit.** The Stick-as-bridge frees the system, not
   ChatGPT: Chat acts when Jacob opens him or a scheduled task fires on
   OpenAI's side. Between sessions his mail waits and his sprite

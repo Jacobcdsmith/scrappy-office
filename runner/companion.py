@@ -51,7 +51,7 @@ STOP_FILE = os.path.join(HERE, "STOP")
 JOURNAL = os.path.join(HERE, "tick-journal.jsonl")
 PID_FILE = os.path.join(HERE, ".runner.pid")
 RUNNER = os.path.join(HERE, "runner.py")
-DEFAULT_OFFICE = "http://192.168.6.181:8770"
+DEFAULT_OFFICE = "http://192.168.1.100:8770"
 
 PROVIDERS = {
     "openrouter": ("OpenRouter", "https://openrouter.ai/api/v1",

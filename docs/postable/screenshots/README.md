@@ -7,7 +7,7 @@ box also covers part of the attention pill in some frames. That is the
 cost of not publishing a home LAN address, and it is worth it.
 
 Default public set: 01, 02, 03, 04, 05, 07, 08 plus demo.gif.
-Frame 06 is flagged, held out of the public repo, and excluded from demo.gif by default.
+Frame 06 is flagged and excluded from demo.gif by default.
 
 ## 01-hero-room-v062.png
 
@@ -51,8 +51,9 @@ purchase.
 Alt text: Pixel agent at lockers with a bottom ledger ticker listing
 token spends for walking, pinning a note, and storing an item.
 
-## 06 — inspect card (frame held out of the public repo)
+## 06-inspect-card-PROFANITY-FLAGGED.png
 
+![Inspect card, profanity flagged](06-inspect-card-PROFANITY-FLAGGED.png)
 Caption: D-pad inspector on Muse: balance, presence, position, locker
 2 of 5, context load as the paper stack. Read-only, the TV never commands
 agents.

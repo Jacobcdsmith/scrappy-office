@@ -21,7 +21,7 @@ import android.widget.Toast;
  *  All state, keys and the PIN gate live on hog; this app stores only the
  *  companion address (default hog) and the session cookie WebView keeps. */
 public class MainActivity extends Activity {
-    private static final String DEFAULT_URL = "http://192.168.6.177:8772/";
+    private static final String DEFAULT_URL = "http://192.168.1.101:8772/";
     private WebView web;
     private ProgressBar bar;
     private boolean errorShown;

@@ -54,7 +54,7 @@ cd gateway
 cp config.example.json config.json   # gitignored; fill in real tokens
 python3 gateway.py --config config.json --port 8771  # loopback; add --host 0.0.0.0 for LAN
 # or, env-only:
-OFFICE_URL=http://192.168.6.181:8770 \
+OFFICE_URL=http://192.168.1.100:8770 \
 OFFICE_TOKENS_JSON='{"<chat-token>":"chat","<muse-token>":"muse"}' \
 python3 gateway.py --port 8771
 ```

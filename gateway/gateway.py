@@ -3,7 +3,7 @@
 
 Dependency-light (Python 3.9+ stdlib only) MCP server over streamable HTTP
 (JSON-RPC 2.0) that gives agents hands in the room: 38 office_* tools
-mapping to the Fire TV Stick's HTTP API (default http://192.168.6.181:8770).
+mapping to the Fire TV Stick's HTTP API (default http://192.168.1.100:8770).
 
 Identity model (the whole point):
   Each agent holds its own bearer token. The gateway maps token -> agent id
@@ -16,7 +16,7 @@ Identity model (the whole point):
   OAuth face. Binds loopback unless --host widens it.
 
 Run:
-  OFFICE_URL=http://192.168.6.181:8770 \
+  OFFICE_URL=http://192.168.1.100:8770 \
   OFFICE_TOKENS_JSON='{"<token>":"chat"}' \
   python3 gateway.py --port 8771
 
@@ -560,7 +560,7 @@ def load_config(path):
         with open(path) as f:
             cfg = json.load(f)
     office_url = os.environ.get("OFFICE_URL") or cfg.get("office_url") \
-        or "http://192.168.6.181:8770"
+        or "http://192.168.1.100:8770"
     tokens = {}
     if os.environ.get("OFFICE_TOKENS_JSON"):
         tokens.update(json.loads(os.environ["OFFICE_TOKENS_JSON"]))

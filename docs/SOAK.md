@@ -14,11 +14,11 @@ Each entry is one batched, read-only check, run economically:
    self-host may 502, cloud usage is high — batch everything into one
    `start_process` PowerShell run, plus at most one
    `read_process_output` to collect the tail):
-   - `GET http://192.168.6.181:8770/state` — version, epoch,
+   - `GET http://192.168.1.100:8770/state` — version, epoch,
      `uptime_ms`, `persist_degraded`, agents, janitor rounds,
      `ledger_entries`, notes on wall (author/chars only; note text is
      not in `/state` by design).
-   - `GET http://192.168.6.181:8770/healthz` — liveness/version/tools.
+   - `GET http://192.168.1.100:8770/healthz` — liveness/version/tools.
    - `adb -s G071EL11120409K2 shell ip addr show wlan0`,
      `dumpsys wifi` (brief lines only), and `uptime`.
    - Tunnel health from hog with `curl.exe` against the current
@@ -36,7 +36,7 @@ Each entry is one batched, read-only check, run economically:
 
 What a healthy entry looks like: `persist_degraded: false`, epoch and
 ledger entries non-decreasing between entries, janitor rounds
-advancing, wlan0 still `192.168.6.181/22` and CONNECTED, metadata
+advancing, wlan0 still `192.168.1.100/22` and CONNECTED, metadata
 200 / `/state` 404 / unauthenticated `POST /mcp` 401. App
 `uptime_ms` resetting between entries means the app restarted —
 record it, don't smooth it over.
@@ -82,7 +82,7 @@ read; not reconciled here.
 
 Stick Wi-Fi / OS (adb `G071EL11120409K2`, device attached):
 
-- `wlan0` UP, `inet 192.168.6.181/22` (unchanged).
+- `wlan0` UP, `inet 192.168.1.100/22` (unchanged).
 - `dumpsys wifi` brief: Wi-Fi enabled, supplicant COMPLETED,
   network CONNECTED/CONNECTED, RSSI -44, link speed 780 Mbps,
   frequency 5640 MHz, score 60. (SSID/BSSID are redacted by Android
@@ -124,7 +124,7 @@ re-measured for this summary.
 
 - 00:41 ET: v0.6.2, epoch 19, `persist_degraded: false`,
   `ledger_entries: 287`, janitor `rounds_completed: 8`, wlan0 still
-  `192.168.6.181/22` CONNECTED, tunnel path-lock holding (metadata
+  `192.168.1.100/22` CONNECTED, tunnel path-lock holding (metadata
   200, `/state` 404, unauthenticated `POST /mcp` 401). `/healthz`
   reported version `0.6.1` against `/state` `0.6.2` — a stale
   hard-coded string, since fixed in source to a single

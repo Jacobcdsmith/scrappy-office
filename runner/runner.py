@@ -261,7 +261,7 @@ def est_cost(tool, args, walk_costs):
 def load_config(path):
     with open(path) as f:
         cfg = json.load(f)
-    cfg.setdefault("office_url", "http://192.168.6.181:8770")
+    cfg.setdefault("office_url", "http://192.168.1.100:8770")
     for r in cfg.get("residents", []):
         r.setdefault("base_url", "https://openrouter.ai/api/v1")
         r.setdefault("tick_minutes", 30)

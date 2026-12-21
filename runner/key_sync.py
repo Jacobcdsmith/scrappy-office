@@ -40,7 +40,7 @@ SECRETS = os.path.join(HERE, ".companion-secrets.json")
 RUNNER_SECRETS = os.path.join(HERE, ".secrets.json")
 LOCK = os.path.join(HERE, ".key-sync.lock")
 GITIGNORE = os.path.join(ROOT, ".gitignore")
-DEFAULT_OFFICE = "http://192.168.6.181:8770"
+DEFAULT_OFFICE = "http://192.168.1.100:8770"
 
 # provider -> discovery + resident defaults. ``auth_ids`` are provider
 # ids used by OpenCode's auth.json. ``enabled`` is only for a resident

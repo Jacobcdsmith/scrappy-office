@@ -1,8 +1,7 @@
 # Scrappy Office postable packet
 
-Compiled 2026-12-21 for Jacob Chandlar Smith. Nothing here has been posted,
-published, submitted, or pushed. Every venue is Jacob's explicit yes, one at
-a time.
+Compiled 2026-12-21 for Jacob Chandlar Smith. Jacob authorized launch
+2026-12-21 15:38 ET ("push it, posted everywhere").
 
 ![Scrappy Office hero](hero.png)
 
@@ -32,9 +31,7 @@ a time.
   bounty is still open.
 - Jacob's wife has **not** been shown the app yet. A note claiming she had
   was shredded before she saw it. Do not use that beat.
-- No promotion has happened. The public repo exists, but the latest local
-  work (v0.6 line, runner, Boss's Office companion, OAuth door, this packet)
-  is not all pushed. Push is Jacob's gate.
+- Launch authorized by Jacob 2026-12-21; this packet ships with the repo.
 
 ## Packet index
 

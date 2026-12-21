@@ -38,7 +38,7 @@ import urllib.parse
 import urllib.request
 
 HERE = os.path.dirname(os.path.abspath(__file__))
-STICK = "http://192.168.6.181:8770"
+STICK = "http://192.168.1.100:8770"
 SECRETS_PATH = os.path.join(HERE, ".companion-secrets.json")
 AUTH_PATH = os.path.join(HERE, ".companion-auth.json")
 STATE_PATH = os.path.join(HERE, ".oauth-state.json")

@@ -1,5 +1,5 @@
 {
-  "office_url": "http://192.168.6.181:8770",
+  "office_url": "http://192.168.1.100:8770",
   "residents": [
     {
       "api_key_env": "OPENROUTER_API_KEY",

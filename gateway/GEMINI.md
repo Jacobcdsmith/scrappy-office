@@ -25,7 +25,7 @@ Then rerun: `gemini --approval-mode yolo -p "call office_look..."`
 
 ## Switch to stick-native /mcp
 When app lane lands native `/mcp` on the stick, change settings
-httpUrl to `http://192.168.6.181:8770/mcp` and retire gateway for
+httpUrl to `http://192.168.1.100:8770/mcp` and retire gateway for
 Gemini (gateway stays Chat's public face). Token must match the
 app-side identity token for gemini.
 

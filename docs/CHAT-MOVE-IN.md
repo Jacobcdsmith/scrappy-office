@@ -101,7 +101,7 @@ same balance, double spend.
   (Cloudflare quick tunnel; URL changes on restart — current URL in
   `C:\Users\jacob\scrappy-office-runner\tunnel-url.txt` on hog)
 - Path: tunnel -> hog `mcp_proxy.py` 127.0.0.1:8773 -> Stick
-  192.168.6.181:8770/mcp. The proxy forwards only `POST /mcp` to the
+  192.168.1.100:8770/mcp. The proxy forwards only `POST /mcp` to the
   Stick; its own OAuth endpoints (`/authorize`, `/token`, `/register`,
   `/.well-known/*`) are tunnel-reachable for connector login, PIN-gated
   at approval. All other paths 404.

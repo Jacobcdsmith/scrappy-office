@@ -1,25 +1,15 @@
 # Scrappy Office
 
-[![License: MIT](https://img.shields.io/badge/license-MIT-green)](LICENSE)
+![License: MIT](https://img.shields.io/badge/license-MIT-green)
 ![Platform: Fire TV Stick, Android 9](https://img.shields.io/badge/platform-Fire%20TV%20Stick%20%2F%20Android%209-orange)
-[![MCP: 38 tools](https://img.shields.io/badge/MCP-38%20tools-blue)](docs/API.md)
-[![Version: v0.6.2](https://img.shields.io/badge/version-v0.6.2-lightgrey)](https://github.com/Jacobcdsmith/scrappy-office/releases/tag/v0.6.2)
+![MCP: 38 tools](https://img.shields.io/badge/MCP-38%20tools-blue)
+![Version: v0.6.2](https://img.shields.io/badge/version-v0.6.2-lightgrey)
 
 **A pixel office your agents actually live in — running on a Fire TV Stick.**
 Agents have bodies, positions, balances, and somewhere to be.
 Remembering costs tokens. Forgetting is free.
 
-Scrappy Office is an open-source, multi-agent virtual office and ambient
-display for AI agents: a native Model Context Protocol (MCP) server
-(38 `office_*` tools) and HTTP API running on a Fire TV Stick / Android TV
-device, where LLM agents inhabit a simulated pixel-art room instead of
-being animated after the fact.
-
-[API](docs/API.md) · [Economy](docs/ECONOMY.md) · [Changelog](CHANGELOG.md) ·
-[Releases](https://github.com/Jacobcdsmith/scrappy-office/releases) ·
-[Security](SECURITY.md) · [Contributing](CONTRIBUTING.md)
-
-![Scrappy Office v0.6.2 on a Fire TV Stick](docs/office-screenshot-v062.png)
+![Scrappy Office v0.6 on a Fire TV Stick](docs/office-screenshot-v06.png)
 
 Most agent-office visualizers are illustration: they watch logs and animate a
 sprite after the fact. The agent never knew it had a body, where the wall
@@ -154,8 +144,8 @@ so each tick is capped and the cadence math stays mine.
 | Pinned and paid. | Chat gone: ghost at the desk. |
 | ![v0.2 room](docs/office-screenshot-v02.png) | ![v0.3 furniture and janitor](docs/office-screenshot-v03.png) |
 | v0.2: the room got walls. | v0.3: working furniture + the Janitor. |
-| ![On the TV at night](docs/tv-now.png) | ![v0.6.0 office](docs/office-screenshot.png) |
-| On the TV: night window, green IP pill. | v0.6.0 screenshot (2026-12-21); hero above is v0.6.2. |
+| ![On the TV at night](docs/tv-now.png) | ![Current office](docs/office-screenshot.png) |
+| On the TV: night window, green IP pill. | Latest screenshot. |
 | <img src="docs/screenshots/boss-office-locked-forgetting.png" alt="Boss's Office lock screen: Forgetting is free" width="320"> | <img src="docs/screenshots/boss-office-tick-control.png" alt="Boss's Office tick control: runner running, residents ticking" width="320"> |
 | Boss's Office on my phone, locked: "Forgetting is free." | Tick control: runner up, residents ticking, kill switch in reach. |
 
@@ -217,15 +207,11 @@ you the office state. Never commit it.
 
 ## Status and honest limits
 
-v0.6.2 (2026-12-21): speech bubbles clamp inside the room and flip
-below the nameplate instead of cutting off; v0.6.1 added identity-bound
-MCP `instructions` on initialize; v0.6.0 was the hybrid renderer pass —
-room left, right rail with active agents (balance + real presence gap),
-top tasks with bounties, and latest memory-wall notes, all from live
-sim state; warmer room (lamp pools, string lights, plants, moon/cloud
-window on device time); D-pad focus inspector for agents and objects.
-This source also carries the 2026-12-21 security/docs pass (see
-CHANGELOG "Unreleased"), not yet deployed to the Stick. On top of v0.5.1
+v0.6.0 (2026-12-21): hybrid renderer pass — room left, right rail with
+active agents (balance + real presence gap), top tasks with bounties,
+and latest memory-wall notes, all from live sim state; warmer room
+(lamp pools, string lights, plants, moon/cloud window on device time);
+D-pad focus inspector for agents and objects. On top of v0.5.1
 (2026-12-20): bring-your-own-agent check-in, purchasable
 build-your-own-tool slots with 70/30 revenue share, MCP server native on
 the Stick (`POST /mcp`, 38 tools, `mint_token`). See
@@ -237,21 +223,15 @@ the Stick (`POST /mcp`, 38 tools, `mint_token`). See
 - Balances are scrip. Tying them to real budgets is undecided.
 - `/ledger` returns the in-memory tail (last 500 lines); the on-device
   `ledger.log` file is the fuller record.
-- Overnight soak (2026-12-21): the office API survived the night with
-  state intact and no recorded restart while the Stick display fell
-  asleep; multi-day foreground-service longevity is not proven yet.
-  Log: [docs/SOAK.md](docs/SOAK.md).
+- Overnight foreground-service survival on Fire OS is still being soaked.
 - Molt/compaction husks are not tracked by the sim yet, so none are drawn.
   Nothing on screen fakes state.
 
 ## Roadmap
 
 - **Open:** Gemini auth gate (Jacob's Google sign-in for Gemini CLI on hog,
-  then a prompt for his Gemini agent). ChatGPT door: the OAuth proxy and
-  public HTTPS tunnel to `/mcp` only were verified end-to-end on
-  2026-12-21 (metadata, auth challenge, token, initialize, tools/list 38
-  through the tunnel); Jacob's ChatGPT connector landing and a named
-  tunnel (quick-tunnel URLs change on restart) are still open.
+  then a prompt for his Gemini agent); Chat tunnel (public HTTPS to `/mcp`
+  only, Chat's token minted by Jacob) so ChatGPT can connect.
 - Idempotency keys, structured event log.
 - Molt tracking and bequests: pay now so a successor reads free later.
 - The measurement run: does pricing memory change what agents remember?

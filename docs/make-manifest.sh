@@ -4,10 +4,7 @@
 # Verify from the repo root:      sha256sum -c docs/BUILD-CASE-MANIFEST.sha256
 # Covers BUILD-CASE.md, every screenshot under docs/, and key source/docs
 # files. The manifest excludes itself. Never includes the debug keystore,
-# APKs, or state files. Held out of the public repo (and this manifest)
-# even if present in a local tree: docs/BOSS-OFFICE-STABILITY-MAP.md
-# (internal audit naming LAN hosts), docs/fuck-it-up.png,
-# docs/show-wife.png, and the profanity-flagged inspect-card frame.
+# APKs, or state files.
 set -euo pipefail
 cd "$(dirname "$0")/.."
 
@@ -30,12 +27,7 @@ cd "$(dirname "$0")/.."
   find gateway/tests -maxdepth 1 -name '*.py' -type f
   find runner -maxdepth 1 \( -name '*.md' -o -name '*.py' -o -name '*.example.json' -o -name '*.ps1' \) -type f
   find runner/tests -maxdepth 1 -name '*.py' -type f
-} | sort -u | grep -v -x -F \
-    -e 'docs/BOSS-OFFICE-STABILITY-MAP.md' \
-    -e 'docs/fuck-it-up.png' \
-    -e 'docs/show-wife.png' \
-    -e 'docs/postable/screenshots/06-inspect-card-PROFANITY-FLAGGED.png' \
-  | while IFS= read -r f; do
+} | sort -u | while IFS= read -r f; do
   [ -f "$f" ] && sha256sum "$f"
 done > docs/BUILD-CASE-MANIFEST.sha256
 
