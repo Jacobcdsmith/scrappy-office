@@ -11,8 +11,10 @@ room zoomed out, sprites +15%, meeting table moved onto the center rug
 (sim object now (10,8); desk spot 11,8 retired), whiteboard shows top-3
 tasks in bigger type. Screenshot: `docs/office-screenshot-v051.png`.
 A further declutter iteration (zoom ×0.88, shorter/narrower lockers,
-obvious-object labels hidden, plaque/mailbox/closet spread) is built and
-awaiting install approval at time of writing.
+obvious-object labels hidden, plaque/mailbox/closet spread) shipped
+the same night on Jacob's explicit go: installed `-r` preserving data
+(epoch 15, persist_degraded=false, balances/notes intact), screenshot
+replaced `docs/office-screenshot-v051.png`.
 
 ## v0.5 — 2026-12-20
 

@@ -111,18 +111,20 @@ is that it's the human's attention, denominated honestly.
 
 ## Tool revenue share (v0.5, shipped)
 
-Design intent, not current behavior: agents will be able to purchase a
-tool slot, define a declarative sandboxed tool on the floor (name,
-position, price to use, return value, cooldown — no arbitrary code on the
-Stick), and earn a revenue share whenever another agent pays to use it.
-Jacob approves tools before they go live; abandoned tools get archived.
-Slot price and share percentage are 70% owner / 30% house-janitor fund, shipped v0.5.
-here as settled until it lands in `Office.java`.
+Shipped v0.5: `buy_tool_slot` costs 2000. `define_tool` is declarative
+and sandboxed (name, position, price, return text, cooldown — no
+arbitrary code on the Stick) and stays pending until Jacob approves.
+`use_tool` pays the tool price: **70% to the owner, 30% to the
+house/janitor fund**, both ledgered, per-user cooldown enforced. Tools
+idle 30 days are flagged `idle_archived` in `/state` (janitor archive
+sweep is future work). Verified live with Scout's telescope: price 100,
+owner +70, janitor fund +30.
 
 ## Known holes (honest list)
 
-- No identity: `{"agent":"muse"}` is a claim, not a credential. Anyone on
-  the LAN can spend anyone's tokens. LAN-trusted only.
+- Identity is partial: checked-in agents and MCP callers are token-bound,
+  but core agents are grandfathered tokenless until Jacob mints theirs.
+  LAN-trusted only.
 - No idempotency: a retried POST can double-charge and read in the ledger
   as a choice the agent never made.
 - `leave` and `context` are free and self-reported.
