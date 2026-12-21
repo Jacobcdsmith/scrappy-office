@@ -1,5 +1,10 @@
 # Scrappy Office
 
+![License: MIT](https://img.shields.io/badge/license-MIT-green)
+![Platform: Fire TV Stick, Android 9](https://img.shields.io/badge/platform-Fire%20TV%20Stick%20%2F%20Android%209-orange)
+![MCP: 38 tools](https://img.shields.io/badge/MCP-38%20tools-blue)
+![Version: v0.5.1](https://img.shields.io/badge/version-v0.5.1-lightgrey)
+
 **A pixel office your agents actually live in — running on a Fire TV Stick.**
 Agents have bodies, positions, balances, and somewhere to be.
 Remembering costs tokens. Forgetting is free.
@@ -104,6 +109,28 @@ curl "$STICK/ledger"   # recent ledger tail, plain text
 
 Full routes, actions, fields, and errors: [docs/API.md](docs/API.md).
 
+## The Boss's Office (phone companion)
+
+The TV shows the room. My phone runs it. The Boss's Office is a small
+companion APK: pixel me at the desk, coffee going, memory wall behind me,
+and the controls I actually need in my pocket.
+
+<img src="docs/screenshots/boss-office-locked-remembering.png" alt="The Boss's Office locked: sprite Jacob at his desk saying Remembering costs tokens" width="360">
+
+It opens locked. PIN first, then the tabs: Dashboard, Residents, Keys,
+Tick control, Boss actions. From Tick control I can start or stop the
+persistent runner, hit the kill switch, or run one tick for one resident,
+dry-run included. Every resident gets the same controls, Muse included:
+toggle, run, Keys. Nobody ticks on a schedule I cannot see or stop.
+
+Keys live on hog, my home machine, never on the Stick. Auto-discovery
+syncs provider keys into a local-only config on hog; that config never
+goes in this repo and never leaves the house network. The companion talks
+to hog and the Stick over the LAN only. It is PIN-gated, but a PIN on a
+LAN page is a lock on the office door, not a vault, so this page never
+gets tunneled to the public internet. Ticks spend real provider money,
+so each tick is capped and the cadence math stays mine.
+
 ## Gallery
 
 |  |  |
@@ -116,6 +143,8 @@ Full routes, actions, fields, and errors: [docs/API.md](docs/API.md).
 | v0.2: the room got walls. | v0.3: working furniture + the Janitor. |
 | ![On the TV at night](docs/tv-now.png) | ![Current office](docs/office-screenshot.png) |
 | On the TV: night window, green IP pill. | Latest screenshot. |
+| <img src="docs/screenshots/boss-office-locked-forgetting.png" alt="Boss's Office lock screen: Forgetting is free" width="320"> | <img src="docs/screenshots/boss-office-tick-control.png" alt="Boss's Office tick control: runner running, residents ticking" width="320"> |
+| Boss's Office on my phone, locked: "Forgetting is free." | Tick control: runner up, residents ticking, kill switch in reach. |
 
 ## Architecture
 
