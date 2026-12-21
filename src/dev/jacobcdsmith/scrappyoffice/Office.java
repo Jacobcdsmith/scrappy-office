@@ -9,6 +9,7 @@ import java.util.*;
 // Agents are somewhere, objects are somewhere, and moving/remembering costs tokens.
 public class Office {
     public static final int W = 24, H = 13, PORT = 8770;
+    public static final String VERSION = "0.6.2";
     public static final int PRICE_MOVE_PER_TILE = 10, PRICE_PIN = 100, PRICE_READ = 50, PRICE_STATUS = 25;
     public static final int PRICE_GOSSIP=30, PRICE_LISTEN=10, PRICE_POST_TASK=50, PRICE_CLAIM=20,
         PRICE_DONE=20, PRICE_CHECK_MAIL=15, PRICE_ERASE=200, PRICE_SPEAK=40, PRICE_MINUTES=10,
@@ -575,12 +576,26 @@ public class Office {
     }
     // Identity: checked-in agents carry a token (hash only stored).
     // Core agents are grandfathered without one until Jacob sets theirs.
+    static boolean hashEquals(String a,String b){
+        if(a==null||b==null) return false;
+        return java.security.MessageDigest.isEqual(
+            a.getBytes(java.nio.charset.StandardCharsets.UTF_8),
+            b.getBytes(java.nio.charset.StandardCharsets.UTF_8));
+    }
+    boolean tokenMatches(Agent a,String token){
+        return a!=null&&a.tokenHash!=null&&!a.tokenHash.isEmpty()
+            &&token!=null&&hashEquals(sha256(token),a.tokenHash);
+    }
     void requireAuth(Agent a,String token) throws Exception {
         if(a.tokenHash==null||a.tokenHash.isEmpty()) return;
-        if(token==null||!sha256(token).equals(a.tokenHash))
+        if(!tokenMatches(a,token))
             throw new Exception("bad or missing X-Agent-Token for "+a.id);
     }
-    public synchronized JSONObject checkin(JSONObject req) throws Exception {
+    public synchronized JSONObject checkin(JSONObject req,String token) throws Exception {
+        return checkin(req,token,null);
+    }
+    // trustedId: identity already proven by the MCP bearer layer.
+    public synchronized JSONObject checkin(JSONObject req,String token,String trustedId) throws Exception {
         String id=req.getString("id").trim().toLowerCase(Locale.US);
         if(!id.matches("[a-z0-9_-]{2,24}")) throw new Exception("id must be 2-24 chars [a-z0-9_-]");
         if(agents.containsKey(id)&&!agents.get(id).archived)
@@ -593,9 +608,23 @@ public class Office {
             try{ color=0xFF000000|(Integer.parseInt(col.replace("#",""),16)&0xFFFFFF); }
             catch(Exception e){ throw new Exception("color must be hex like #7ED957"); }
         }
-        boolean approved=req.optBoolean("jacob_approved",false);
+        // jacob_approved is only honored when Jacob is grandfathered
+        // tokenless (LAN trust) or the caller proves Jacob's token.
+        // Once Jacob mints his token, self-approval stops working.
+        Agent jacob=agents.get("jacob");
+        boolean approved=req.optBoolean("jacob_approved",false)
+            &&(jacob.tokenHash==null||jacob.tokenHash.isEmpty()
+               ||tokenMatches(jacob,token)||"jacob".equals(trustedId));
         Agent a=agents.get(id);   // re-checkin of archived agent keeps locker/balance history
         boolean returning=a!=null;
+        // Reclaiming an archived identity (balance + locker) requires
+        // that agent's current token, or Jacob's. Lost token: Jacob
+        // re-mints via mint_token, then reclaim with the fresh one.
+        if(returning&&a.archived&&a.tokenHash!=null&&!a.tokenHash.isEmpty()
+                &&!tokenMatches(a,token)&&!tokenMatches(jacob,token)
+                &&!id.equals(trustedId)&&!"jacob".equals(trustedId))
+            throw new Exception("re-checkin of archived "+id
+                +" requires its X-Agent-Token (or Jacob's)");
         if(!returning){
             a=new Agent(id,name,color,12,11); a.core=false; a.tokens=CHECKIN_BALANCE;
             agents.put(id,a);
@@ -607,14 +636,14 @@ public class Office {
         for(int[] spot:DESK_SPOTS) if(deskFree(spot[0],spot[1])){
             a.deskX=spot[0]; a.deskY=spot[1]; a.hasDesk=true; a.guest=false; break; }
         registerLockerObject(id);
-        String token=java.util.UUID.randomUUID().toString().replace("-","");
-        a.tokenHash=sha256(token);
+        String freshToken=java.util.UUID.randomUUID().toString().replace("-","");
+        a.tokenHash=sha256(freshToken);
         log(id,"checkin name="+name+" guest="+a.guest+" pending="+a.pending
             +" desk="+(a.hasDesk?a.deskX+","+a.deskY:"none")
             +(returning?" returning=true":" minted="+CHECKIN_BALANCE),0);
         persist();
         JSONObject r=new JSONObject().put("ok",true).put("agent",id).put("name",name)
-            .put("token",token).put("token_note","shown once; send as X-Agent-Token header")
+            .put("token",freshToken).put("token_note","shown once; send as X-Agent-Token header")
             .put("tokens",a.tokens).put("guest",a.guest).put("pending",a.pending)
             .put("has_desk",a.hasDesk).put("epoch",epoch);
         if(a.hasDesk) r.put("desk",new JSONArray().put(a.deskX).put(a.deskY));
@@ -638,7 +667,9 @@ public class Office {
         String id=req.getString("id");
         Agent a=agents.get(id);
         if(a==null||a.core) throw new Exception("no checked-in agent "+id);
-        if(!req.optString("agent",id).equals("jacob")) requireAuth(a,token);
+        if(req.optString("agent",id).equals("jacob"))
+            requireAuth(agents.get("jacob"),token);
+        else requireAuth(a,token);
         a.archived=true; a.present=false; a.hasDesk=false; a.guest=true;
         int[] door=OBJECTS.get("door"); a.x=door[0]; a.y=door[1];
         Locker lk=lockers.get(id);
@@ -687,7 +718,7 @@ public class Office {
 
     public synchronized JSONObject state() throws Exception {
         JSONObject o=new JSONObject();
-        o.put("office","scrappy-office"); o.put("version","0.5.1"); o.put("epoch",epoch);
+        o.put("office","scrappy-office"); o.put("version",VERSION); o.put("epoch",epoch);
         o.put("api_up",OfficeService.apiUp); o.put("persist_degraded",persistDegraded);
         o.put("grid", new JSONObject().put("w",W).put("h",H));
         o.put("uptime_ms", System.currentTimeMillis()-bootTime);
@@ -776,7 +807,7 @@ public class Office {
         if(bearer==null||bearer.isEmpty()) return null;
         String hash=sha256(bearer);
         for(Agent a:agents.values())
-            if(hash.equals(a.tokenHash)&&!a.archived) return a.id;
+            if(hashEquals(hash,a.tokenHash)&&!a.archived) return a.id;
         return null;
     }
     public synchronized JSONObject act(JSONObject req,String token) throws Exception {

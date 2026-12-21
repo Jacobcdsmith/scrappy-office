@@ -9,8 +9,10 @@ import android.view.*;
 import java.text.SimpleDateFormat;
 import java.util.*;
 
-// v0.2 renderer. Draw order contract: room back -> sprites -> room front
-// (lighting) -> HUD. The simulation is the truth; this only illustrates it.
+// v0.6 renderer: hybrid layout (room left, real-state right rail) + warmth
+// (lamp pools, string lights, plants, time-of-day window) + D-pad inspector.
+// Draw order: room back -> sprites -> room front (lighting) -> HUD/rail.
+// The simulation is the truth; this only illustrates it.
 public class MainActivity extends Activity {
     private OfficeView view;
     protected void onCreate(Bundle b){
@@ -18,8 +20,15 @@ public class MainActivity extends Activity {
         getWindow().addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
         startForegroundService(new Intent(this,OfficeService.class));
         view=new OfficeView(this); setContentView(view);
+        view.setFocusable(true); view.setFocusableInTouchMode(true); view.requestFocus();
     }
-    protected void onResume(){ super.onResume(); view.removeCallbacks(view.tick); view.postDelayed(view.tick,33); }
+    // D-pad inspector: focus ring + card only. No commanding agents from the TV.
+    public boolean onKeyDown(int code,KeyEvent e){
+        if(view!=null && view.handleKey(code)) return true;
+        return super.onKeyDown(code,e);
+    }
+    protected void onResume(){ super.onResume(); view.requestFocus();
+        view.removeCallbacks(view.tick); view.postDelayed(view.tick,33); }
     protected void onPause(){ super.onPause(); view.removeCallbacks(view.tick); }
 
     class OfficeView extends View {
@@ -43,9 +52,13 @@ public class MainActivity extends Activity {
             lastFrameMs=now;
             float u=H/1080f;
             c.drawColor(0xFF0A1A20);
-            float tile=Math.min(W/(float)Office.W,(H-108*u-70*u)/(float)Office.H)*0.88f; // v0.5.1 zoom-out declutter (Jacob: crowded; sprite +15% offsets) (UI eval)
+            // v0.6 hybrid bones: room left, right rail (368u) from real sim state.
+            float railW=368*u;
+            float tile=Math.min((W-railW-56*u)/(float)Office.W,(H-178*u)/(float)Office.H)*0.985f;
             float oy=108*u+((H-178*u)-tile*Office.H)/2f;
-            float ox=(W-tile*Office.W)/2f;
+            float ox=34*u;
+            roomLeft=ox; roomRight=ox+tile*Office.W; roomTop=oy; roomBottom=oy+tile*Office.H;
+            lastTile=tile; lastOx=ox; lastOy=oy;
             Map<String,float[]> screenPos=new HashMap<>();
             synchronized(o){
                 updateHud(o,now);
@@ -102,12 +115,17 @@ public class MainActivity extends Activity {
                     if(alpha>0.03f){
                         boolean bottomRow=a.y>=11;   // nameplate flips above, ticker would clip it
                         drawNameplate(c,a,cx,bottomRow?cy-tile*2.2f:cy+tile*0.62f,u,alpha);
-                        drawBubble(c,a,cx,(bottomRow?cy-tile*2.15f:cy-tile*1.05f)+bob,W,u,now);
-                        drawAttention(c,a,cx,cy-tile*2.0f,u,now);
-                        if(a.pending) text(c,"PENDING GUEST",cx,cy-tile*2.35f,15*u,0xFFFFB36B,true);
-                        else if(a.guest&&!a.core) text(c,"GUEST",cx,cy-tile*2.35f,15*u,0xFF9FD8D2,true);
+                        drawBubble(c,a,cx,cy,tile,bottomRow,u,now);
+                        drawAttention(c,a,cx,Math.max(roomTop+64*u,cy-tile*2.0f),u,now);
+                        float tagY=Math.max(roomTop+20*u,cy-tile*2.35f);
+                        if(a.pending) text(c,"PENDING GUEST",cx,tagY,15*u,0xFFFFB36B,true);
+                        else if(a.guest&&!a.core) text(c,"GUEST",cx,tagY,15*u,0xFF9FD8D2,true);
                     }
                 }
+                buildFocus(o,now);
+                drawFocusRing(c,tile,ox,oy,u,now);
+                drawRightRail(c,o,W,H,u,now);
+                if(inspectorOpen) drawInspector(c,o,W,H,u,now);
             }
             drawFloaters(c,tile,ox,oy,u,now);
             drawHeader(c,o,W,u,now);
@@ -175,7 +193,7 @@ private void drawStaticRoom(Canvas c,float tile,float ox,float oy,int W,int H,in
     float L=gx(0,tile,ox), R=gx(Office.W,tile,ox), T=gy(0,tile,oy), B=gy(Office.H,tile,oy);
     float wallB = gy(2.0f,tile,oy);                       // back wall / floor seam
     // --- back wall: deep teal, panel seams, crown + baseboard ---
-    rect(c,L,T,R,wallB,0xFF14424E);
+    rect(c,L,T,R,wallB,0xFF174650);
     for(int i=1;i<12;i++) line(c,gx(i*2,tile,ox),T,gx(i*2,tile,ox),wallB,0xFF0F3540,2);
     rect(c,L,T,R,T+tile*0.12f,0xFF0C2E38);                // crown molding
     rect(c,L,wallB-tile*0.16f,R,wallB,0xFF0C2E38);        // baseboard
@@ -185,7 +203,7 @@ private void drawStaticRoom(Canvas c,float tile,float ox,float oy,int W,int H,in
     while (y<B){
         float t=(y-wallB)/(B-wallB);
         float rh=tile*(0.34f+0.30f*t);                    // nearer rows taller
-        int base = (row%2==0)?0xFF6E4F33:0xFF65482E;
+        int base = (row%2==0)?0xFF775636:0xFF6C4D30; // v0.6 warmer wood
         rect(c,L,y,R,Math.min(B,y+rh),base);
         line(c,L,y,R,y,0xFF4E3520,2);
         for(int s=0;s<7;s++){                             // plank seams, staggered
@@ -213,9 +231,12 @@ private void drawStaticRoom(Canvas c,float tile,float ox,float oy,int W,int H,in
     rr(c,rl,rt,rgt,rb,14,0xFF274E57);
     rr(c,rl+10,rt+10,rgt-10,rb-10,10,0xFF2F5D68);
     rr(c,rl+24,rt+24,rgt-24,rb-24,8,0xFF28525D);
+    p.setStyle(Paint.Style.STROKE); p.setStrokeWidth(2.5f); p.setColor(0x66C8A86B);
+    c.drawRoundRect(rl+16,rt+16,rgt-16,rb-16,10,10,p); p.setStyle(Paint.Style.FILL);
     for(float dx=rl+44;dx<rgt-30;dx+=tile*0.8f){          // rug diamonds
         circ(c,dx,rt+17,3,0xFFC8A86B); circ(c,dx,rb-17,3,0xFFC8A86B);
     }
+    drawStringLights(c,tile,ox,oy,phase); // behind fixtures: glow in the gaps, plaque stays clean
     drawCorkboard(c,tile,ox,oy);
     drawCoffee(c,tile,ox,oy);
     drawLedgerShelf(c,tile,ox,oy);
@@ -226,6 +247,8 @@ private void drawStaticRoom(Canvas c,float tile,float ox,float oy,int W,int H,in
     drawK10Dock(c,tile,ox,oy);
     drawPlant(c,gx(0.75f,tile,ox),gy(3.1f,tile,oy),tile,1.0f);
     drawPlant(c,gx(23.25f,tile,ox),gy(3.1f,tile,oy),tile,0.85f);
+    drawPlant(c,gx(0.85f,tile,ox),gy(12.78f,tile,oy),tile,0.78f); // floor plant, window corner
+    drawHangingPlant(c,gx(0.72f,tile,ox),gy(0.62f,tile,oy),tile);
     drawFloorLamp(c,gx(22.8f,tile,ox),gy(8.2f,tile,oy),tile,phase);
     for (Office.Agent a : Office.get(getContext()).agents.values())
         if (!a.human && !a.id.equals("k10") && !a.id.equals("janitor")) drawDesk(c,a,tile,ox,oy);
@@ -372,7 +395,9 @@ private void drawWindow(Canvas c,float tile,float ox,float oy,int phase,int hour
     float frac=((hour%24)/24f);
     float sunX=l+(r-l)*(0.15f+0.7f*((hour>=6&&hour<=19)?(hour-6)/13f:frac));
     float sunY=t+(b-t)*(phase==0?0.2f:0.45f-0.3f*(float)Math.sin(Math.PI*Math.max(0,Math.min(1,(hour-6)/13f))));
-    if (phase==0){ circ(c,sunX,sunY,tile*0.3f,0xFFF2EAD6);
+    if (phase==0){ circ(c,sunX,sunY,tile*0.58f,0x2EF2EAD6); // moon glow pool on the glass
+                   circ(c,sunX,sunY,tile*0.42f,0x33F2EAD6);
+                   circ(c,sunX,sunY,tile*0.3f,0xFFF2EAD6);
                    circ(c,sunX+tile*0.13f,sunY-tile*0.07f,tile*0.25f,skyTop); }
     else { circ(c,sunX,sunY,tile*0.42f,0x33FFD98A);
            circ(c,sunX,sunY,tile*0.3f,phase==2?0xFFFFF3C4:0xFFFFB36B); }
@@ -567,6 +592,20 @@ private void drawDynamicRoom(Canvas c,Office o,float tile,float ox,float oy){
         rect(c,gx(20.35f+i*0.34f,tile,ox),gy(10.35f,tile,oy),
              gx(20.35f+i*0.34f,tile,ox)+tile*0.24f,gy(10.58f,tile,oy),
              docked?0xFF7ED957:0xFF454C54);
+    {   // slow clouds across the window glass
+        float wl=gx(0.6f,tile,ox), wt=gy(6.8f,tile,oy), wr=gx(3.8f,tile,ox), wb=gy(11.6f,tile,oy);
+        c.save(); c.clipRect(wl,wt,wr,wb);
+        int cloudCol=phase==0?0x26C8D8E8:(phase==2?0x66FFFFFF:0x40FFD8B0);
+        for(int i=0;i<3;i++){
+            float span=(wr-wl)+tile*2.4f;
+            float cxp=wl-tile*1.2f+(((now/(26000f+i*9000f))+i*0.37f)%1f)*span;
+            float cyp=wt+(wb-wt)*(0.18f+i*0.24f);
+            ell(c,cxp,cyp,tile*0.72f,tile*0.2f,cloudCol);
+            ell(c,cxp+tile*0.45f,cyp+tile*0.08f,tile*0.5f,tile*0.15f,cloudCol);
+            ell(c,cxp-tile*0.45f,cyp+tile*0.09f,tile*0.44f,tile*0.13f,cloudCol);
+        }
+        c.restore();
+    }
     // dust motes in window light (daytime) / lamp glow (night)
     if (phase!=0){
         for(int i=0;i<26;i++){
@@ -583,20 +622,26 @@ private void drawDynamicRoom(Canvas c,Office o,float tile,float ox,float oy){
 void drawRoomFront(Canvas c, Office o, float tile, float ox, float oy, int W, int H){
     int phase=dayPhase(hourNow());
     // ambient tint by phase
-    int tint = phase==0?0x2E16264A : phase==1?0x18FFB36B : phase==3?0x22F08A4B : 0x00000000;
+    int tint = phase==0?0x2618223E : phase==1?0x18FFB36B : phase==3?0x22F08A4B : 0x00000000;
     if (tint!=0) rect(c,0,oy,W,H,tint);
     // lamp pools (desks, coffee, floor lamp) -- stronger at night
-    int poolAlpha = phase==0?70 : phase==2?22 : 45;
+    int poolAlpha = phase==0?88 : phase==2?26 : 56; // v0.6 warmer lamp pools
     lampPool(c,tx(6,tile,ox),ty(5,tile,oy)-tile*0.6f,tile*2.6f,poolAlpha);
     lampPool(c,tx(10,tile,ox),ty(5,tile,oy)-tile*0.6f,tile*2.6f,poolAlpha);
     lampPool(c,tx(14,tile,ox),ty(5,tile,oy)-tile*0.6f,tile*2.6f,poolAlpha);
     lampPool(c,gx(2.2f,tile,ox),gy(1.6f,tile,oy),tile*2.0f,poolAlpha);
     lampPool(c,gx(22.8f,tile,ox),gy(6.0f,tile,oy),tile*2.4f,poolAlpha);
     lampPool(c,gx(21,tile,ox),gy(10.2f,tile,oy),tile*1.9f,poolAlpha/2); // dock glow
+    lampPool(c,tx(10,tile,ox),ty(8,tile,oy),tile*2.9f,poolAlpha*3/4);    // meeting-table pendant pool
+    lampPool(c,gx(12,tile,ox),gy(1.2f,tile,oy),tile*3.2f,poolAlpha/2);   // memory-wall wash
+    lampPool(c,gx(4,tile,ox),gy(0.5f,tile,oy),tile*2.2f,poolAlpha/3);    // string lights
+    lampPool(c,gx(12,tile,ox),gy(0.5f,tile,oy),tile*2.2f,poolAlpha/3);
+    lampPool(c,gx(20,tile,ox),gy(0.5f,tile,oy),tile*2.2f,poolAlpha/3);
+    lampPool(c,gx(2.2f,tile,ox),gy(9.2f,tile,oy),tile*2.4f,phase==0?30:poolAlpha/3); // window moon/day spill
     // vignette
     if (vignette==null || vigW!=W || vigH!=H){
         vignette=new RadialGradient(W/2f,H/2f,Math.max(W,H)*0.72f,
-            0x00000000,0x66000000,Shader.TileMode.CLAMP);
+            0x00000000,0x5C140B04,Shader.TileMode.CLAMP); // warm vignette
         vigW=W; vigH=H;
     }
     p.setShader(vignette); p.setStyle(Paint.Style.FILL);
@@ -1220,7 +1265,7 @@ private void drawJanitor(Canvas c,Office.Agent a,float cx,float cy,float tile,bo
                 px(c,cx,baseY,u,4,13,8,4,0xFF0A1418);        // dark screen
                 px(c,cx,baseY,u,7,10,2,1,((t/900)%2==0)?0xFFFFA03C:0xFF5A3A14); // amber LED
             } else {
-                int flicker=((t/110)%13==0)?25:55;
+                int flicker=((t/110)%13==0)?58:122;
                 int ghost=withAlpha(a.color,flicker);
                 float baseY=feetY-u*0.6f+u*2.2f;             // seated height
                 float sway=(float)Math.sin(t/1400.0)*u*0.5f;
@@ -1229,16 +1274,31 @@ private void drawJanitor(Canvas c,Office.Agent a,float cx,float cy,float tile,bo
                 px(c,cx+sway,baseY,u,6,14,1,2,withAlpha(0xFF0A1A20,flicker+40));
                 px(c,cx+sway,baseY,u,9,14,1,2,withAlpha(0xFF0A1A20,flicker+40));
                 // dashed outline: the shape of someone who was here
-                p.setColor(withAlpha(a.color,90));
+                p.setColor(withAlpha(a.color,135));
                 for(int i=0;i<8;i+=2){
                     c.drawRect(cx+sway+(i-4)*u,baseY-18*u,cx+sway+(i-3)*u,baseY-17.6f*u,p);
                     c.drawRect(cx+sway+(i-4)*u,baseY-4*u,cx+sway+(i-3)*u,baseY-3.6f*u,p);
                 }
             }
             p.setAntiAlias(true);
-            p.setColor(0xFF8AA5A0); p.setTextSize(17);
+            // drifting zzz so absence reads from the couch
+            float zph=((now/1600f)+(a.id.hashCode()&0xF)*0.13f)%1f;
+            p.setTypeface(SANS_B);
+            p.setColor(withAlpha(0xFFBFE0EE,0.85f*(1-zph*0.6f)));
+            p.setTextSize(tile*(0.24f+zph*0.14f));
+            c.drawText("z",cx+tile*0.34f+zph*tile*0.22f,cy-tile*(0.95f+zph*0.55f),p);
+            p.setTextSize(tile*0.19f);
+            p.setColor(withAlpha(0xFFBFE0EE,0.6f));
+            c.drawText("z",cx+tile*0.28f,cy-tile*0.82f,p);
             String s=a.name+" (gone)";
-            c.drawText(s,cx-p.measureText(s)/2,cy-tile*0.85f,p);
+            p.setTypeface(SANS_B); p.setTextSize(Math.max(19f,tile*0.29f));
+            float sw=p.measureText(s);
+            p.setColor(0xB30B2028);
+            hudRect.set(cx-sw/2-12,cy-tile*1.32f,cx+sw/2+12,cy-tile*0.92f);
+            c.drawRoundRect(hudRect,10,10,p);
+            p.setColor(0xFFB9CFC9);
+            c.drawText(s,cx-sw/2,cy-tile*1.02f,p);
+            p.setTypeface(SANS);
         }
 
         // Molt husk: crumpled shell + paper scraps beside a desk. count = molts so far.
@@ -1258,6 +1318,474 @@ private void drawJanitor(Canvas c,Office.Agent a,float cx,float cy,float tile,bo
             p.setAntiAlias(true);
         }
         int huskCount(String id){ return 0; } // TODO: wire to Agent.molts
+
+
+// ---------- v0.6 warmth: string lights + hanging plant (static cache) ----------
+private void drawStringLights(Canvas c,float tile,float ox,float oy,int phase){
+    int[] bulbs={0xFFFFC94D,0xFF7FD8CE,0xFFF2A8C0,0xFFFFD98A};
+    int glowA=phase==0?70:(phase==2?22:48);
+    for(int swag=0;swag<3;swag++){
+        float x0=gx(swag*8f,tile,ox), x1=gx(swag*8f+8f,tile,ox);
+        float yTop=gy(0.14f,tile,oy), sag=tile*0.34f;
+        float prevX=x0, prevY=yTop;
+        for(int i=1;i<=24;i++){
+            float t=i/24f, x=x0+(x1-x0)*t;
+            float y=yTop+sag*4*t*(1-t);
+            line(c,prevX,prevY,x,y,0xFF2B2118,2.2f);
+            prevX=x; prevY=y;
+        }
+        for(int i=1;i<8;i++){
+            float t=i/8f, x=x0+(x1-x0)*t;
+            float y=yTop+sag*4*t*(1-t);
+            int col=bulbs[(i+swag)%bulbs.length];
+            circ(c,x,y+tile*0.13f,tile*0.17f,(glowA<<24)|(col&0x00FFFFFF));
+            rect(c,x-2.5f,y,x+2.5f,y+tile*0.07f,0xFF2B2118); // socket
+            circ(c,x,y+tile*0.13f,tile*0.062f,col);
+            circ(c,x-tile*0.02f,y+tile*0.11f,tile*0.022f,0xCCFFFFFF);
+        }
+    }
+}
+private void drawHangingPlant(Canvas c,float cx,float topY,float tile){
+    line(c,cx,topY-tile*0.5f,cx-tile*0.22f,topY,0xFF5A4632,2.5f);
+    line(c,cx,topY-tile*0.5f,cx+tile*0.22f,topY,0xFF5A4632,2.5f);
+    Path pot=new Path();
+    pot.moveTo(cx-tile*0.26f,topY); pot.lineTo(cx+tile*0.26f,topY);
+    pot.lineTo(cx+tile*0.17f,topY+tile*0.34f); pot.lineTo(cx-tile*0.17f,topY+tile*0.34f);
+    pot.close();
+    p.setStyle(Paint.Style.FILL); p.setColor(0xFF9A5638); c.drawPath(pot,p);
+    rect(c,cx-tile*0.28f,topY-tile*0.06f,cx+tile*0.28f,topY+tile*0.04f,0xFFB06A44);
+    for(int i=0;i<7;i++){ // trailing vines
+        float vx=cx+(i-3)*tile*0.11f;
+        float len=tile*(0.55f+((hash(i,97)&0xFF)/255f)*0.75f);
+        float sway=(i%2==0?1:-1)*tile*0.08f;
+        line(c,vx,topY+tile*0.05f,vx+sway,topY+len,0xFF2E6B45,2.6f);
+        for(int k=1;k<=3;k++){
+            float ly=topY+len*k/3.4f, lx=vx+sway*k/3.4f;
+            ell(c,lx+(k%2==0?tile*0.07f:-tile*0.07f),ly,tile*0.085f,tile*0.05f,
+                k%2==0?0xFF3E8A57:0xFF35784B);
+        }
+    }
+    for(int i=0;i<6;i++){ // crown leaves
+        double a=-Math.PI/2+(i-2.5)*0.42;
+        float ex=cx+(float)Math.cos(a)*tile*0.42f, ey=topY+(float)Math.sin(a)*tile*0.42f;
+        line(c,cx,topY,ex,ey,0xFF2E6B45,3f);
+        ell(c,ex,ey,tile*0.1f,tile*0.055f,i%2==0?0xFF3E8A57:0xFF35784B);
+    }
+}
+
+// ---------- v0.6 right rail: panels from REAL sim state, nothing invented ----------
+float roomLeft,roomRight,roomTop,roomBottom,lastTile,lastOx,lastOy;
+String fitText(String s,float maxW){
+    if(s==null) return "";
+    if(p.measureText(s)<=maxW) return s;
+    String t=s;
+    while(t.length()>1 && p.measureText(t+"…")>maxW) t=t.substring(0,t.length()-1);
+    return t+"…";
+}
+List<String> wrapN(String s,float maxW,int maxLines){
+    List<String> lines=new ArrayList<>();
+    if(s==null||s.isEmpty()) return lines;
+    StringBuilder cur=new StringBuilder();
+    for(String word:s.split(" ")){
+        String trial=cur.length()==0?word:cur+" "+word;
+        if(p.measureText(trial)>maxW && cur.length()>0){
+            lines.add(cur.toString()); cur=new StringBuilder(word);
+            if(lines.size()==maxLines) break;
+        } else cur=new StringBuilder(trial);
+    }
+    if(lines.size()<maxLines && cur.length()>0) lines.add(cur.toString());
+    if(lines.size()==maxLines){
+        String last=lines.get(maxLines-1);
+        // mark truncation only if text was actually dropped
+        String joined=String.join(" ",lines);
+        if(joined.length()<s.length()-1){
+            while(p.measureText(last+"…")>maxW && last.length()>1)
+                last=last.substring(0,last.length()-1);
+            lines.set(maxLines-1,last+"…");
+        }
+    }
+    return lines;
+}
+String gapLabel(Office.Agent a,long now){
+    if(a.id.equals("janitor")) return "here";
+    long mins=Math.max(0,(now-a.lastSeen)/60000);
+    boolean here=a.present && now-a.lastSeen<=Office.PRESENCE_GAP_MS;
+    if(here) return mins<=1?"here":"here "+mins+"m";
+    if(mins<60) return "gone "+mins+"m";
+    if(mins<60*48) return "gone "+(mins/60)+"h";
+    return "gone "+(mins/1440)+"d";
+}
+void railPanel(Canvas c,float x,float y,float w,float h,float u,String title){
+    p.setStyle(Paint.Style.FILL); p.setColor(0xE6122E38);
+    hudRect.set(x,y,x+w,y+h); c.drawRoundRect(hudRect,16*u,16*u,p);
+    p.setStyle(Paint.Style.STROKE); p.setStrokeWidth(1.5f*u); p.setColor(PANEL_EDGE);
+    c.drawRoundRect(hudRect,16*u,16*u,p); p.setStyle(Paint.Style.FILL);
+    p.setColor(GOLD); hudRect.set(x,y+14*u,x+4*u,y+40*u);
+    c.drawRoundRect(hudRect,2*u,2*u,p);
+    p.setTypeface(SANS_B); p.setLetterSpacing(0.12f); p.setTextSize(21*u);
+    p.setColor(MIST); c.drawText(title,x+20*u,y+34*u,p);
+    p.setLetterSpacing(0f);
+}
+void drawRightRail(Canvas c,Office o,int W,int H,float u,long now){
+    float x=W-368*u+16*u, w=336*u, y=118*u;
+    // agents, roster order, archived excluded
+    List<Office.Agent> roster=new ArrayList<>();
+    for(Office.Agent a:o.agents.values()) if(!a.archived) roster.add(a);
+    int shownA=Math.min(roster.size(),7);
+    float agentsH=48*u+shownA*40*u+(roster.size()>shownA?28*u:10*u);
+    // tasks: open work first, then newest
+    List<Office.Task> tasks=new ArrayList<>(o.tasks);
+    Collections.sort(tasks,(a,b)->{
+        int ra=a.status.equals("open")?0:a.status.equals("claimed")?1:a.status.equals("awaiting_confirm")?2:3;
+        int rb=b.status.equals("open")?0:b.status.equals("claimed")?1:b.status.equals("awaiting_confirm")?2:3;
+        if(ra!=rb) return ra-rb;
+        return Long.compare(b.time,a.time);
+    });
+    int shownT=Math.min(tasks.size(),shownA>6?2:3);
+    float tasksH=48*u+(shownT==0?40*u:shownT*56*u)+10*u;
+    int shownN=Math.min(o.notes.size(),shownA>6?2:3);
+    float notesH=48*u+(shownN==0?40*u:shownN*76*u)+10*u;
+
+    railPanel(c,x,y,w,agentsH,u,"ACTIVE AGENTS");
+    float ry=y+48*u;
+    for(int i=0;i<shownA;i++){
+        Office.Agent a=roster.get(i);
+        boolean here=isHere(a,now);
+        float base=ry+28*u;
+        p.setStyle(Paint.Style.FILL);
+        p.setColor(withAlpha(a.color,here?1f:0.45f));
+        c.drawCircle(x+24*u,base-8*u,8*u,p);
+        p.setColor(here?0xFF7ED957:0xFF5F8A90);
+        c.drawCircle(x+31*u,base-15*u,4.5f*u,p);
+        p.setTypeface(SANS_B); p.setTextSize(24*u);
+        p.setColor(here?BONE:0xFF9DB4B8);
+        String nm=fitText(a.name,94*u); float nmW=p.measureText(nm);
+        c.drawText(nm,x+44*u,base,p);
+        String bal=a.human?"free":fmt(a.tokens);
+        p.setTypeface(a.human?SANS:MONO); p.setTextSize(23*u);
+        float bw=p.measureText(bal);
+        if(!a.human) drawCoin(c,x+w-20*u-bw-16*u,base-8*u,10*u,here?1f:0.65f);
+        p.setTypeface(a.human?SANS:MONO); p.setTextSize(23*u); // drawCoin reset the paint
+        p.setColor(a.human?FAINT:(a.tokens<500&&!a.id.equals("janitor")?ALERT:GOLD));
+        if(!here && !a.human) p.setColor(withAlpha(GOLD,0.75f));
+        c.drawText(bal,x+w-20*u-bw,base,p);
+        p.setTypeface(SANS); p.setTextSize(19*u);
+        p.setColor(here?0xFF8FD8A0:FAINT);
+        String gap=gapLabel(a,now);
+        float gw=p.measureText(gap);
+        if(x+w-20*u-bw-(a.human?14*u:40*u)-gw < x+44*u+nmW+10*u){
+            gap=gap.replace("gone ","").replace("here ","");
+            gw=p.measureText(gap);
+        }
+        c.drawText(gap,x+w-20*u-bw-(a.human?14*u:40*u)-gw,base,p);
+        ry+=40*u;
+    }
+    if(roster.size()>shownA){
+        p.setTypeface(SANS); p.setTextSize(19*u); p.setColor(FAINT);
+        c.drawText("+"+(roster.size()-shownA)+" more residents",x+20*u,ry+20*u,p);
+    }
+    y+=agentsH+16*u;
+
+    railPanel(c,x,y,w,tasksH,u,"TASKS");
+    ry=y+48*u;
+    if(shownT==0){
+        p.setTypeface(SANS); p.setTextSize(21*u); p.setColor(FAINT);
+        c.drawText("No tasks on the board.",x+20*u,ry+28*u,p);
+    }
+    for(int i=0;i<shownT;i++){
+        Office.Task t=tasks.get(i);
+        int col=t.status.equals("done")?0xFF3E8A57
+               :t.status.equals("awaiting_confirm")?0xFFB49AE0
+               :t.status.equals("claimed")?ALERT:0xFF9FD8D2;
+        float base=ry+26*u;
+        p.setStyle(Paint.Style.STROKE); p.setStrokeWidth(2.5f*u); p.setColor(col);
+        c.drawRect(x+20*u,base-17*u,x+38*u,base+1*u,p);
+        p.setStyle(Paint.Style.FILL);
+        if(t.status.equals("done")){
+            line(c,x+22*u,base-8*u,x+27*u,base-2*u,col,3*u);
+            line(c,x+27*u,base-2*u,x+36*u,base-16*u,col,3*u);
+        }
+        long bounty=o.effectiveBounty(t);
+        String bl=bounty>0?"+"+fmt(bounty):"";
+        p.setTypeface(SANS_B); p.setTextSize(22*u);
+        float blw=bl.isEmpty()?0:p.measureText(bl)+14*u;
+        p.setTypeface(SANS); p.setTextSize(22*u);
+        p.setColor(t.status.equals("done")?0xFF9DB4B8:BONE);
+        c.drawText(fitText(t.text,w-70*u-blw),x+50*u,base,p);
+        if(!bl.isEmpty()){
+            p.setTypeface(SANS_B); p.setTextSize(22*u); p.setColor(GOLD);
+            c.drawText(bl,x+w-20*u-p.measureText(bl),base,p);
+        }
+        String meta=t.status.replace('_',' ')
+            +(t.claimant!=null&&!t.claimant.isEmpty()?" · "+t.claimant:" · by "+t.author);
+        p.setTypeface(SANS); p.setTextSize(19*u); p.setColor(FAINT);
+        c.drawText(fitText(meta,w-70*u),x+50*u,base+24*u,p);
+        ry+=56*u;
+    }
+    y+=tasksH+16*u;
+
+    railPanel(c,x,y,w,notesH,u,"MEMORY WALL");
+    ry=y+48*u;
+    if(shownN==0){
+        p.setTypeface(SANS); p.setTextSize(21*u); p.setColor(FAINT);
+        c.drawText("No notes yet. Pinning costs tokens.",x+20*u,ry+28*u,p);
+    }
+    for(int i=0;i<shownN;i++){
+        Office.Note n=o.notes.get(o.notes.size()-1-i); // latest first
+        Office.Agent author=o.agents.get(n.author);
+        p.setStyle(Paint.Style.FILL);
+        p.setColor(author!=null?author.color:GOLD);
+        c.drawCircle(x+26*u,ry+18*u,6*u,p);
+        p.setTypeface(SANS_B); p.setTextSize(19*u); p.setColor(MIST);
+        String head=(author!=null?author.name:n.author)+" · "+TICK_TIME.format(new Date(n.time));
+        c.drawText(head,x+42*u,ry+24*u,p);
+        p.setTypeface(SANS); p.setTextSize(21*u); p.setColor(BONE);
+        List<String> lines=wrapN(n.text,w-62*u,2);
+        for(int li=0;li<lines.size();li++)
+            c.drawText(lines.get(li),x+42*u,ry+48*u+li*24*u,p);
+        ry+=76*u;
+    }
+    y+=notesH+18*u;
+    if(y<H-84*u){
+        p.setTypeface(SANS); p.setTextSize(18*u); p.setColor(FAINT);
+        String hint="D-pad inspect  ·  OK card  ·  Back close";
+        c.drawText(hint,x+(w-p.measureText(hint))/2,Math.min(y+10*u,H-82*u),p);
+    }
+}
+
+// ---------- v0.6 D-pad focus inspector (read-only; never commands agents) ----------
+class FocusItem{ String kind,id,label; float gx,gy; int color;
+    FocusItem(String k,String i,String l,float x,float y,int col){kind=k;id=i;label=l;gx=x;gy=y;color=col;} }
+final List<FocusItem> focusItems=new ArrayList<>();
+String focusKey=null; boolean inspectorOpen=false;
+String prettyName(String id){
+    String[] parts=id.split("_"); StringBuilder sb=new StringBuilder();
+    for(String part:parts){ if(sb.length()>0) sb.append(' ');
+        if(part.length()>0) sb.append(Character.toUpperCase(part.charAt(0))).append(part.substring(1)); }
+    return sb.toString();
+}
+void buildFocus(Office o,long now){
+    focusItems.clear();
+    for(Office.Agent a:o.agents.values()){
+        if(a.archived) continue;
+        float[] dp=drawPos.get(a.id);
+        boolean here=isHere(a,now);
+        float gx=here&&dp!=null?dp[0]:a.deskX, gy=here&&dp!=null?dp[1]:a.deskY;
+        focusItems.add(new FocusItem("agent",a.id,a.name,gx,gy,a.color));
+    }
+    for(Map.Entry<String,int[]> e:Office.OBJECTS.entrySet()){
+        String id=e.getKey();
+        if(id.startsWith("locker_")) continue; // one Lockers stop, not six
+        focusItems.add(new FocusItem("object",id,prettyName(id),e.getValue()[0],e.getValue()[1],GOLD));
+    }
+    for(Office.Tool t:o.tools.values())
+        focusItems.add(new FocusItem("tool",t.name,prettyName(t.name),t.x,t.y,GOLD));
+    Collections.sort(focusItems,(a,b)->{
+        if(Math.abs(a.gy-b.gy)>0.6f) return Float.compare(a.gy,b.gy);
+        return Float.compare(a.gx,b.gx);
+    });
+}
+FocusItem focused(){
+    if(focusKey==null) return null;
+    for(FocusItem f:focusItems) if((f.kind+":"+f.id).equals(focusKey)) return f;
+    return null;
+}
+boolean handleKey(int code){
+    switch(code){
+        case KeyEvent.KEYCODE_DPAD_LEFT: moveFocus(-1,0); return true;
+        case KeyEvent.KEYCODE_DPAD_RIGHT: moveFocus(1,0); return true;
+        case KeyEvent.KEYCODE_DPAD_UP: moveFocus(0,-1); return true;
+        case KeyEvent.KEYCODE_DPAD_DOWN: moveFocus(0,1); return true;
+        case KeyEvent.KEYCODE_DPAD_CENTER:
+        case KeyEvent.KEYCODE_ENTER:
+        case KeyEvent.KEYCODE_NUMPAD_ENTER:
+        case KeyEvent.KEYCODE_BUTTON_A:
+            if(focused()==null) moveFocus(1,0);
+            inspectorOpen=!inspectorOpen; invalidate(); return true;
+        case KeyEvent.KEYCODE_BACK:
+        case KeyEvent.KEYCODE_ESCAPE:
+            if(inspectorOpen){ inspectorOpen=false; invalidate(); return true; }
+            if(focusKey!=null){ focusKey=null; invalidate(); return true; }
+            return false;
+        default: return false;
+    }
+}
+void moveFocus(int dx,int dy){
+    if(focusItems.isEmpty()) return;
+    FocusItem cur=focused();
+    if(cur==null){
+        for(FocusItem f:focusItems)
+            if(f.kind.equals("agent")&&f.id.equals("muse")){ focusKey="agent:muse"; invalidate(); return; }
+        FocusItem f=focusItems.get(0); focusKey=f.kind+":"+f.id; invalidate(); return;
+    }
+    int idx=focusItems.indexOf(cur);
+    if(dx!=0){
+        FocusItem f=focusItems.get((idx+dx+focusItems.size())%focusItems.size());
+        focusKey=f.kind+":"+f.id; invalidate(); return;
+    }
+    FocusItem best=null; float bestScore=Float.MAX_VALUE;
+    for(FocusItem f:focusItems){
+        float dgy=f.gy-cur.gy;
+        if(dgy*dy<=0.6f) continue;
+        float score=Math.abs(dgy)*3f+Math.abs(f.gx-cur.gx);
+        if(score<bestScore){ bestScore=score; best=f; }
+    }
+    if(best==null){ // wrap to the far row
+        for(FocusItem f:focusItems){
+            float score=Math.abs(f.gx-cur.gx)+(dy>0?f.gy:-f.gy)*3f;
+            if(score<bestScore){ bestScore=score; best=f; }
+        }
+    }
+    if(best!=null){ focusKey=best.kind+":"+best.id; invalidate(); }
+}
+void drawFocusRing(Canvas c,float tile,float ox,float oy,float u,long now){
+    FocusItem f=focused(); if(f==null) return;
+    float cx=ox+(f.gx+0.5f)*tile, cy=oy+(f.gy+0.5f)*tile;
+    float pulse=0.5f+0.5f*(float)Math.sin(now/280.0);
+    float rw=tile*(0.66f+0.04f*pulse), top=cy-tile*1.02f, bot=cy+tile*0.74f;
+    p.setStyle(Paint.Style.STROKE); p.setStrokeWidth(3.5f*u);
+    p.setColor(withAlpha(GOLD,0.75f+0.25f*pulse));
+    hudRect.set(cx-rw,top,cx+rw,bot);
+    c.drawRoundRect(hudRect,14*u,14*u,p);
+    p.setStyle(Paint.Style.FILL);
+    if(!inspectorOpen){
+        String label=f.label+"  ·  OK";
+        p.setTypeface(SANS_B); p.setTextSize(20*u);
+        float lw=p.measureText(label)+28*u;
+        float lx=Math.max(roomLeft+6*u,Math.min(roomRight-lw-6*u,cx-lw/2));
+        float ly=Math.max(roomTop+4*u,top-40*u);
+        p.setColor(0xE60B2028);
+        hudRect.set(lx,ly,lx+lw,ly+34*u); c.drawRoundRect(hudRect,10*u,10*u,p);
+        p.setColor(GOLD); c.drawText(label,lx+14*u,ly+24*u,p);
+    }
+}
+String lastLedgerFor(Office o,String agentId){
+    for(int i=o.ledger.size()-1;i>=0;i--){
+        String[] parts=o.ledger.get(i).split(" ");
+        if(parts.length>1 && parts[1].equals(agentId)) return formatEntry(o.ledger.get(i));
+    }
+    return "no ledger entries yet";
+}
+String[] objectInfo(Office o,String id){
+    // {description, live line} — prices/counts from the sim, never invented
+    switch(id){
+        case "memory_wall": return new String[]{
+            "Pin a note here to remember. Pinning costs 100 + 1 per character; reading costs 50, and 15 of that goes to the author. Forgetting is free.",
+            o.notes.size()+" notes on the wall · "+o.archivedNotes+" archived"};
+        case "ledger_shelf": return new String[]{
+            "Every spend is ledgered. The ticker below is the recent tail; the full record lives on the Stick.",
+            o.ledger.size()+" ledger entries in the tail"};
+        case "coffee": return new String[]{
+            "Coffee at the counter. Flavor with a price tag: 15 tokens, standing here.",
+            "steam is free to look at"};
+        case "door": return new String[]{
+            "Where residents arrive and check in. Jacob leaves no ghost; he is the only continuous one, and he is free.",
+            "epoch "+o.epoch+" of this office"};
+        case "k10_corner": return new String[]{
+            "K10's charging dock. K10 is the only resident with a physical body outside this room.",
+            o.agents.get("k10")!=null&&o.isHere(o.agents.get("k10"))?"K10 is present":"K10 is gone (powered down)"};
+        case "window": return new String[]{
+            "The sky follows the Stick's real clock: dawn, day, dusk, night, moon and all.",
+            "device time "+CLOCK.format(new Date())};
+        case "water_cooler": return new String[]{
+            "Gossip costs 30 to post, 10 to listen to the last 10. Cheap broadcast, if you are standing here.",
+            o.gossip.size()+" gossip entries"};
+        case "whiteboard": {
+            int open=0; for(Office.Task t:o.tasks) if(t.status.equals("open")) open++;
+            return new String[]{
+                "Tasks with bounty escrow. Post 50, claim 20, done 20. Unclaimed bounties grow +5%/day; payout releases only on confirm.",
+                o.tasks.size()+" tasks · "+open+" open"};
+        }
+        case "mailbox": return new String[]{
+            "Drop mail free within reach; collecting costs 15. The red flag means unread, bridge mail included.",
+            (o.unreadMail()+o.inbox.size())+" unread"};
+        case "shredder": return new String[]{
+            "Erase your own note permanently for 200. Deliberate forgetting costs more than remembering did. Content is never ledgered.",
+            o.shredderBin+" shredded"};
+        case "meeting_table": return new String[]{
+            "Speak here for 40 and it goes into the minutes with true attendance. Reading minutes costs 10.",
+            o.minutes.size()+" minute entries"};
+        case "plant": return new String[]{
+            "Water it for 10 and it grows a stage every 3 waterings. It wilts truthfully after 48 hours dry.",
+            "stage "+o.plantStage()+" · "+o.plantWaterings+" waterings"+(o.plantWilted()?" · thirsty":"")};
+        case "supply_closet": return new String[]{
+            "The Janitor's corner. He does real maintenance on rounds, every job ledgered. Nobody can drive him; agents can tip him.",
+            o.janitorRounds+" rounds · "+o.janitorTasksDone+" jobs done"};
+        case "lockers": {
+            int items=0; for(Office.Locker lk:o.lockers.values()) items+=lk.items.size();
+            return new String[]{
+                "Private persistent space. Put 20, get or take 10, expand +5 slots for 500. Contents never appear in /state; only counts do.",
+                o.lockers.size()+" lockers · "+items+" items kept"};
+        }
+        default: return new String[]{"Part of the room. The simulation is the truth; this only illustrates it.",""};
+    }
+}
+void drawInspector(Canvas c,Office o,int W,int H,float u,long now){
+    FocusItem f=focused(); if(f==null){ inspectorOpen=false; return; }
+    p.setStyle(Paint.Style.FILL); p.setColor(0x8C050E12);
+    c.drawRect(0,0,W,H,p);
+    String title=f.label, subtitle="";
+    List<String[]> rows=new ArrayList<>();
+    String body="";
+    if(f.kind.equals("agent")){
+        Office.Agent a=o.agents.get(f.id); if(a==null){ inspectorOpen=false; return; }
+        subtitle=a.human?"the continuous one":(a.pending?"pending guest":a.guest?"guest resident":"resident");
+        rows.add(new String[]{"Balance",a.human?"free":fmt(a.tokens)+" tokens"});
+        rows.add(new String[]{"Presence",gapLabel(a,now)+(a.present?"":" · checked out")});
+        rows.add(new String[]{"Position","("+a.x+", "+a.y+")  ·  desk ("+a.deskX+", "+a.deskY+")"});
+        Office.Locker lk=o.lockers.get(a.id);
+        rows.add(new String[]{"Locker",lk==null?"none":lk.items.size()+" / "+lk.capacity+" items"});
+        if(!a.human) rows.add(new String[]{"Context load",a.contextLoad+" (paper stack on the desk)"});
+        body=(a.status==null||a.status.isEmpty())?"No status set.":a.status;
+        rows.add(new String[]{"Last ledger",lastLedgerFor(o,a.id)});
+    } else if(f.kind.equals("tool")){
+        Office.Tool t=o.tools.get(f.id);
+        subtitle="resident-built tool";
+        if(t!=null){
+            rows.add(new String[]{"Owner",t.owner});
+            rows.add(new String[]{"Price","◆"+fmt(t.price)+" per use (70% owner / 30% house)"});
+            rows.add(new String[]{"Status",t.status});
+            rows.add(new String[]{"Uses",t.uses+" · revenue ◆"+fmt(t.revenue)});
+            rows.add(new String[]{"Position","("+t.x+", "+t.y+")"});
+            body=t.returnsText==null?"":t.returnsText;
+        }
+    } else {
+        int[] pos=Office.OBJECTS.get(f.id);
+        subtitle="in the room";
+        String[] info=objectInfo(o,f.id);
+        body=info[0];
+        if(pos!=null) rows.add(new String[]{"Position","("+pos[0]+", "+pos[1]+")"});
+        if(!info[1].isEmpty()) rows.add(new String[]{"Right now",info[1]});
+    }
+    float cw=Math.min(700*u,W-96*u);
+    p.setTypeface(SANS); p.setTextSize(23*u);
+    List<String> bodyLines=wrapN(body,cw-56*u,4);
+    float ch=118*u+bodyLines.size()*32*u+18*u+rows.size()*38*u+52*u;
+    float cx=(W-cw)/2, cy=Math.max(124*u,(H-ch)/2);
+    p.setStyle(Paint.Style.FILL); p.setColor(0xF2122E38);
+    hudRect.set(cx,cy,cx+cw,cy+ch); c.drawRoundRect(hudRect,20*u,20*u,p);
+    p.setStyle(Paint.Style.STROKE); p.setStrokeWidth(2*u); p.setColor(GOLD);
+    c.drawRoundRect(hudRect,20*u,20*u,p); p.setStyle(Paint.Style.FILL);
+    p.setColor(f.color); c.drawCircle(cx+42*u,cy+48*u,13*u,p);
+    p.setTypeface(SANS_B); p.setTextSize(36*u); p.setColor(BONE);
+    c.drawText(fitText(title,cw-150*u),cx+70*u,cy+60*u,p);
+    p.setTypeface(SANS); p.setTextSize(21*u); p.setColor(MIST);
+    c.drawText(subtitle,cx+70*u,cy+92*u,p);
+    float ry=cy+118*u;
+    p.setTypeface(SANS); p.setTextSize(23*u); p.setColor(BONE);
+    for(String line:bodyLines){ c.drawText(line,cx+28*u,ry+24*u,p); ry+=32*u; }
+    ry+=18*u;
+    for(String[] row:rows){
+        p.setTypeface(SANS_B); p.setTextSize(20*u); p.setColor(FAINT);
+        c.drawText(row[0].toUpperCase(Locale.US),cx+28*u,ry+24*u,p);
+        p.setTypeface(SANS); p.setTextSize(23*u); p.setColor(BONE);
+        c.drawText(fitText(row[1],cw-240*u),cx+212*u,ry+24*u,p);
+        ry+=38*u;
+    }
+    p.setTypeface(SANS); p.setTextSize(19*u); p.setColor(FAINT);
+    String foot="D-pad moves focus  ·  OK / Back closes  ·  read-only, no commanding agents";
+    c.drawText(fitText(foot,cw-56*u),cx+28*u,cy+ch-24*u,p);
+}
 
 // ---------- HUD lane ----------
 // ---------- HUD palette / type ----------
@@ -1381,8 +1909,8 @@ void drawHeader(Canvas c,Office o,int W,float u,long now){
 
     // uptime + notes, left of the pill
     p.setTypeface(SANS); p.setColor(FAINT); p.setTextSize(19*u);
-    String meta=uptime(now-o.bootTime)+"  ·  "+o.notes.size()+" notes  ·  "
-              + o.ledger.size()+" ledger";
+    String meta="v0.6 · epoch "+o.epoch+"  ·  "+uptime(now-o.bootTime)+"  ·  "
+              + o.notes.size()+" notes  ·  "+o.ledger.size()+" ledger";
     c.drawText(meta,pillX-24*u-p.measureText(meta),pillY+22*u,p);
 
     // attention pill (only when needed)
@@ -1418,7 +1946,8 @@ void drawNameplate(Canvas c,Office.Agent a,float cx,float topY,float u,float alp
     float nw=p.measureText(name);
     p.setTypeface(a.human?SANS:MONO); p.setTextSize(a.human?19*u:24*u);
     float bw=p.measureText(bal)+(a.human?0:34*u);
-    float w=Math.max(nw,bw)+44*u, h=64*u, x=cx-w/2, y=topY;
+    float w=Math.max(nw,bw)+44*u, h=64*u, y=topY;
+    float x=Math.max(roomLeft+6*u,Math.min(roomRight-w-6*u,cx-w/2));
     // plate
     p.setStyle(Paint.Style.FILL);
     p.setColor(withAlpha(0xFF0B2028,0.82f*alpha));
@@ -1430,17 +1959,17 @@ void drawNameplate(Canvas c,Office.Agent a,float cx,float topY,float u,float alp
     p.setColor(withAlpha(a.color,alpha));
     c.drawCircle(x+20*u,y+22*u,7*u,p);
     p.setTypeface(SANS_B); p.setTextSize(27*u); p.setColor(withAlpha(BONE,alpha));
-    c.drawText(name,cx-nw/2+8*u,y+30*u,p);
+    c.drawText(name,x+w/2-nw/2+8*u,y+30*u,p);
     // balance row
     if(a.human){
         p.setTypeface(SANS); p.setTextSize(19*u); p.setColor(withAlpha(FAINT,alpha));
-        c.drawText(bal,cx-bw/2,y+55*u,p);
+        c.drawText(bal,x+w/2-bw/2,y+55*u,p);
     } else {
-        int balColor=a.tokens<500?ALERT_HOT:(a.tokens<2000?ALERT:GOLD);
-        drawCoin(c,cx-bw/2+11*u,y+47*u,11*u,alpha);
+        int balColor=a.id.equals("janitor")?GOLD:(a.tokens<500?ALERT_HOT:(a.tokens<2000?ALERT:GOLD));
+        drawCoin(c,x+w/2-bw/2+11*u,y+47*u,11*u,alpha);
         p.setTypeface(MONO); p.setTextSize(24*u);
         p.setColor(withAlpha(balColor,alpha));
-        c.drawText(bal,cx-bw/2+30*u,y+55*u,p);
+        c.drawText(bal,x+w/2-bw/2+30*u,y+55*u,p);
     }
 }
 List<String> wrap(String s,float maxW){
@@ -1463,7 +1992,7 @@ List<String> wrap(String s,float maxW){
     return lines;
 }
 
-void drawBubble(Canvas c,Office.Agent a,float cx,float headTopY,int W,float u,long now){
+void drawBubble(Canvas c,Office.Agent a,float cx,float cy,float tile,boolean bottomRow,float u,long now){
     if(a.status==null||a.status.isEmpty()) return;
     String text=a.status.startsWith("!")?a.status.substring(1).trim():a.status;
     if(text.isEmpty()) return;
@@ -1471,29 +2000,47 @@ void drawBubble(Canvas c,Office.Agent a,float cx,float headTopY,int W,float u,lo
     float age=(now-born)/1000f;
     float pop=easeBack(Math.min(1f,age/0.28f));
     float alpha=(age>90?0.6f:1f)*clamp01(age/0.15f);
+    // Bubble stays inside the room rect (never under the header, never
+    // past the rail): clamp x, and flip below the nameplate when there
+    // is no headroom above the agent (memory-wall row).
+    float minX=roomLeft+8*u, maxX=roomRight-8*u;
+    float minY=Math.max(roomTop+8*u,104*u), maxY=roomBottom-8*u;
     p.setTypeface(SANS); p.setTextSize(25*u);
-    List<String> lines=wrap(text,320*u);
+    List<String> lines=wrap(text,Math.min(320*u,maxX-minX-44*u));
     float tw=0; for(String l:lines) tw=Math.max(tw,p.measureText(l));
-    float bw=tw+44*u, bh=lines.size()*32*u+26*u;
-    float bx=Math.max(16*u,Math.min(W-bw-16*u,cx-bw/2));
+    float bw=Math.min(tw+44*u,maxX-minX), bh=lines.size()*32*u+26*u;
+    float bx=Math.max(minX,Math.min(maxX-bw,cx-bw/2));
     float bob=(float)Math.sin(now/600.0+a.id.hashCode())*2.5f*u;
-    float by=headTopY-bh-26*u+bob;
+    float headTopY=cy-tile*(bottomRow?2.15f:1.05f);
+    float byAbove=headTopY-bh-26*u+bob;
+    boolean flip=byAbove<minY;
+    float belowY=cy+tile*0.62f+74*u;   // under the nameplate
+    float by=flip?belowY+bob:byAbove;
+    by=Math.max(minY,Math.min(maxY-bh,by));
     // scale-pop around tail point
+    float anchorY=flip?by:headTopY-8*u;
     c.save();
-    c.translate(cx,headTopY-8*u); c.scale(0.85f+0.15f*pop,0.85f+0.15f*pop);
-    c.translate(-cx,-(headTopY-8*u));
+    c.translate(cx,anchorY); c.scale(0.85f+0.15f*pop,0.85f+0.15f*pop);
+    c.translate(-cx,-anchorY);
     // shadow + body
     p.setStyle(Paint.Style.FILL);
     p.setColor(withAlpha(0xFF000000,0.35f*alpha));
     hudRect.set(bx,by+5*u,bx+bw,by+bh+5*u); c.drawRoundRect(hudRect,16*u,16*u,p);
     p.setColor(withAlpha(BONE,0.97f*alpha));
     hudRect.set(bx,by,bx+bw,by+bh); c.drawRoundRect(hudRect,16*u,16*u,p);
-    // tail
+    // tail (points up at the agent when the bubble flipped below)
     hudPath.reset();
     float tailX=Math.max(bx+24*u,Math.min(bx+bw-24*u,cx));
-    hudPath.moveTo(tailX-11*u,by+bh-2*u);
-    hudPath.lineTo(tailX+11*u,by+bh-2*u);
-    hudPath.lineTo(cx,headTopY-6*u); hudPath.close();
+    if(flip){
+        hudPath.moveTo(tailX-11*u,by+2*u);
+        hudPath.lineTo(tailX+11*u,by+2*u);
+        hudPath.lineTo(cx,belowY-8*u);
+    } else {
+        hudPath.moveTo(tailX-11*u,by+bh-2*u);
+        hudPath.lineTo(tailX+11*u,by+bh-2*u);
+        hudPath.lineTo(cx,headTopY-6*u);
+    }
+    hudPath.close();
     c.drawPath(hudPath,p);
     // agent-color spine
     p.setColor(withAlpha(a.color,alpha));

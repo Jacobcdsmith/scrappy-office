@@ -118,8 +118,8 @@ K10 tie-in — BLOCKED, recorded honestly:
 
 ### 2026-12-21 overnight result (summary of records, written 2026-12-21)
 
-Sources: the 00:41 ET entry above, the `progress-*.png` frames in the local
-tree (not yet on public `main`), and the Dec 21 progress-check record. Nothing here was
+Sources: the 00:41 ET entry above, the `progress-*.png` frames in this
+directory, and the Dec 21 progress-check record. Nothing here was
 re-measured for this summary.
 
 - 00:41 ET: v0.6.2, epoch 19, `persist_degraded: false`,

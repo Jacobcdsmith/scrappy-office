@@ -9,8 +9,11 @@ Identity model (the whole point):
   Each agent holds its own bearer token. The gateway maps token -> agent id
   and stamps that id onto every stick call. Tool arguments NEVER carry an
   agent id, so no caller can spend another agent's tokens, open another
-  agent's locker, or act in another agent's name. The stick itself has no
-  auth and must stay LAN-only; this gateway is the only public face.
+  agent's locker, or act in another agent's name. Only the stick's
+  POST /mcp always requires a token; its LAN routes are unauthenticated
+  or grandfathered, so 8770 must stay LAN-only (see ../SECURITY.md).
+  This gateway is the legacy door; runner/mcp_proxy.py is the public
+  OAuth face. Binds loopback unless --host widens it.
 
 Run:
   OFFICE_URL=http://192.168.6.181:8770 \
@@ -24,6 +27,7 @@ MCP endpoint: POST /mcp   (Authorization: Bearer <token>)
 Health:       GET  /healthz  (unauthenticated, no office data)
 """
 import argparse
+import hmac
 import json
 import os
 import sys
@@ -426,7 +430,11 @@ class Gateway:
     def agent_for(self, auth_header):
         if not auth_header or not auth_header.startswith("Bearer "):
             return None
-        return self.tokens.get(auth_header[7:].strip())
+        presented = auth_header[7:].strip()
+        for token, agent in self.tokens.items():
+            if hmac.compare_digest(presented, token):
+                return agent
+        return None
 
     def handle_rpc(self, agent, msg):
         """Return a JSON-RPC response dict, or None for notifications."""
@@ -505,14 +513,14 @@ def make_handler(gateway):
                 self._send(200, {"ok": True, "service": SERVER_NAME,
                                  "version": SERVER_VERSION,
                                  "tools": len(TOOLS)})
-            elif self.path.startswith("/mcp"):
+            elif self.path.split("?", 1)[0] == "/mcp":
                 # No server-initiated SSE stream; stateless POST only.
                 self._send(405, {"error": "POST JSON-RPC to /mcp"})
             else:
                 self._send(404, {"error": "not found"})
 
         def do_POST(self):
-            if not self.path.startswith("/mcp"):
+            if self.path.split("?", 1)[0] != "/mcp":
                 self._send(404, {"error": "not found"})
                 return
             agent = gateway.agent_for(self.headers.get("Authorization"))
@@ -566,7 +574,9 @@ def load_config(path):
 
 def main(argv=None):
     ap = argparse.ArgumentParser(description="Scrappy Office MCP gateway")
-    ap.add_argument("--host", default="0.0.0.0")
+    ap.add_argument("--host", default="127.0.0.1",
+                    help="bind address (default loopback; pass "
+                         "0.0.0.0 only for deliberate LAN serving)")
     ap.add_argument("--port", type=int, default=8771)
     ap.add_argument("--config", default=None,
                     help="path to config.json (see config.example.json)")

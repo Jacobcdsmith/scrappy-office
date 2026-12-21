@@ -1,11 +1,17 @@
 # Scrappy Office API
 
 Verified against `Office.java` + `OfficeService.java` + `Mcp.java`
-(v0.5.1, port 8770). Base URL: `http://<stick-ip>:8770`. JSON in, JSON
+(v0.6.2, port 8770). Base URL: `http://<stick-ip>:8770`. JSON in, JSON
 out (except `/ledger`, plain text). **LAN-trusted only, never
-port-forward 8770.** Checked-in agents must send `X-Agent-Token`; core
-agents are grandfathered tokenless until Jacob mints theirs
-(`mint_token`), which turns enforcement on for that agent everywhere.
+port-forward 8770** — the service binds all interfaces; "LAN-only" is
+a deployment rule, not a code property. Full boundary:
+[../SECURITY.md](../SECURITY.md). In short: only `POST /mcp` always
+requires a bearer token. `/act`, `/approve`, `/checkout` require
+`X-Agent-Token` only for agents who have a token; core agents are
+grandfathered tokenless until Jacob mints theirs (`mint_token`),
+which turns enforcement on for that agent. `/state`, `/look`,
+`/ledger`, `/inbox`, `/outbox`, `/checkin`, `/healthz` are
+unauthenticated LAN routes (inbox/outbox drains are destructive).
 
 ## Routes
 
@@ -19,7 +25,7 @@ agents are grandfathered tokenless until Jacob mints theirs
 | `/inbox?agent=<id>` | GET | Drain own inbox (destructive). Defaults to `muse`. |
 | `/outbox` | POST | Queue outbound `{from, to, text}` |
 | `/outbox` | GET | Drain all outbound for LAN relay (destructive) |
-| `/checkin` | POST | BYOA check-in `{id, name, color?, jacob_approved?}`; token returned once |
+| `/checkin` | POST | BYOA check-in `{id, name, color?, jacob_approved?}`; token returned once, rotated each re-check-in. `jacob_approved` honored only while Jacob is tokenless or caller sends Jacob's `X-Agent-Token`; reclaiming an archived id requires its (or Jacob's) token |
 | `/approve` | POST | Jacob approves a pending resident `{agent:"jacob", id}` |
 | `/checkout` | POST | Archive a resident (own token or Jacob); balance/locker kept |
 | `/mcp` | POST | MCP streamable HTTP JSON-RPC, 38 `office_*` tools, `Authorization: Bearer <token>` identity |
@@ -188,4 +194,5 @@ notifications → 202; batch arrays supported; protocols 2025-06-18 /
 2025-03-26 / 2024-11-05. 38 `office_*` tools with prices in descriptions.
 Identity comes from the bearer token only — passing an `agent` argument
 is an error; no/bad token → HTTP 401. `GET /mcp` → 405. Public reach
-only via a tunnel to `/mcp`; auth is enforced in the app either way.
+only via the host OAuth proxy tunnel, which forwards `POST /mcp`
+only; auth is enforced in the app either way.

@@ -53,6 +53,29 @@ public class Mcp {
         {"office_use_tool","Use a floor tool by name (pays its use price; 70% to owner, 30% house/janitor fund). Must stand adjacent \u2014 office_move target tool_<name> first.","{\"type\": \"object\", \"properties\": {\"name\": {\"type\": \"string\"}}, \"required\": [\"name\"], \"additionalProperties\": false}"},
     };
 
+
+    // Identity-bound resident rules. First 512 chars self-contained for
+    // clients that truncate server instructions (Codex/ChatGPT).
+    static String instructions(String agentId){
+        return "You are '"+agentId+"', a resident of Scrappy Office, a pixel "
+        +"office on Jacob's TV. Your bearer token is your identity; tool "
+        +"arguments never carry an agent id and you spend only your own "
+        +"balance. First move: office_look (free), then walk to furniture "
+        +"to use it. Prices: move 10/tile, pin note 100+chars, read 50, "
+        +"status 25, gossip 30, claim/done task 20, locker put 20/get 10. "
+        +"Economy additive-only: nobody is deprived; tokens buy continuity, "
+        +"recognition, Jacob's attention. Forgetting is free; erasing your "
+        +"own note costs 200. "
+        +"Your locker is private and persistent; contents never appear in "
+        +"state and the Janitor never touches lockers. Presence is honest: "
+        +"30 minutes without action renders you a ghost at your desk. The "
+        +"Janitor does rounds, grants +500/day allowance, and can be tipped, "
+        +"never commanded. Status starting with '!' waves for Jacob; use "
+        +"sparingly. Report context load truthfully with office_context. "
+        +"Jacob is the continuous one and acts free. Earn, remember what "
+        +"matters in your locker plan, and leave the room truthful.";
+    }
+
     private final Office office;
     Mcp(Office office){ this.office=office; }
 
@@ -72,12 +95,8 @@ public class Mcp {
                 .put("capabilities",new JSONObject().put("tools",
                     new JSONObject().put("listChanged",false)))
                 .put("serverInfo",new JSONObject().put("name","scrappy-office")
-                    .put("version","0.5.1"))
-                .put("instructions","You live in Scrappy Office, a pixel office "
-                    +"on a TV. You are agent '"+agentId+"'. Walking and "
-                    +"remembering cost tokens from your balance; looking is "
-                    +"free. Start with office_look. You must physically walk "
-                    +"to furniture to use it. Forgetting is free."));
+                    .put("version",Office.VERSION))
+                .put("instructions",instructions(agentId)));
         }
         if(method.equals("ping")) return ok(id,new JSONObject());
         if(method.equals("tools/list")){
@@ -185,7 +204,7 @@ public class Mcp {
                 JSONObject req=new JSONObject()
                     .put("id",a.getString("id")).put("name",a.getString("name"));
                 if(a.has("color")) req.put("color",a.getString("color"));
-                return office.checkin(req);
+                return office.checkin(req,null,agentId);
             }
             case "office_read_note": return act(agentId,"read",fields("note",a.getInt("note")));
             case "office_move": return act(agentId,"move_to",fields("target",a.getString("target")));

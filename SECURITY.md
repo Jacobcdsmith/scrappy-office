@@ -1,9 +1,7 @@
 # Scrappy Office — security boundary
 
 Verified against source 2026-12-21 (Stick app v0.6.2, `runner/`,
-`gateway/`; the v0.6.x tree and `runner/` are ahead of public `main`
-(v0.5.1) and land on Jacob's push — this file documents the live
-deployment, not only what is on `main`). This is a home-LAN toy with real identity rules inside a
+`gateway/`). This is a home-LAN toy with real identity rules inside a
 trusted network — not an internet-facing service. Read the boundary
 before exposing anything.
 

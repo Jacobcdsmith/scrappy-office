@@ -21,3 +21,73 @@ events.jsonl
 # Local tooling
 local.properties
 .DS_Store
+
+# Resident runner local state — keys/tokens/journal never commit
+runner/residents.json
+runner/residents.json.bak
+runner/.secrets.json
+runner/tick-journal.jsonl
+runner/STOP
+runner/.companion-secrets.json
+runner/.companion-auth.json
+runner/.runner.pid
+runner/.env
+runner/.env.*
+!runner/.env.example
+runner/*.local.json
+runner/.key-sync.lock
+runner/*.tmp
+runner/.oauth-state.json
+runner/.oauth-access.log
+runner/.oauth-approval-code.txt
+runner/tunnel-url.txt
+runner/cloudflared.log
+runner/cloudflared.pid
+
+# --- hygiene sweep 2026-12-21: gaps found outside runner/ ---
+# Python bytecode (runner/tests, gateway/tests, gateway/)
+__pycache__/
+*.pyc
+*.pyo
+
+# Env / secrets anywhere, not just runner/ (examples stay committable)
+.env
+.env.*
+!.env.example
+**/.secrets*.json
+**/*secret*.json
+*.pem
+*.key
+*.p12
+*.pfx
+
+# Logs anywhere (gateway, cloudflared, oauth access, ...)
+*.log
+
+# Living state anywhere (root, gateway, companion, future dirs)
+**/state.json
+**/state.json.*
+**/ledger.log
+**/events.jsonl
+**/tick-journal.jsonl
+**/residents.json
+**/residents.json.bak
+gateway/config.json
+**/.companion-*.json
+**/.oauth-*
+**/tunnel-url.txt
+**/*.pid
+**/STOP
+
+# Signing / packages anywhere (companion-apk/ included)
+**/*.keystore
+**/*.jks
+**/*.apk
+**/*.idsig
+
+# Editor / OS / temp droppings
+*.tmp
+*.bak
+*.swp
+*~
+Thumbs.db

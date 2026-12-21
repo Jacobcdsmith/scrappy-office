@@ -52,7 +52,7 @@ On a LAN host that can reach the stick (hog is the natural home):
 ```bash
 cd gateway
 cp config.example.json config.json   # gitignored; fill in real tokens
-python3 gateway.py --config config.json --port 8771
+python3 gateway.py --config config.json --port 8771  # loopback; add --host 0.0.0.0 for LAN
 # or, env-only:
 OFFICE_URL=http://192.168.6.181:8770 \
 OFFICE_TOKENS_JSON='{"<chat-token>":"chat","<muse-token>":"muse"}' \
@@ -70,13 +70,17 @@ python3 tests/smoke_test.py
 
 ## LAN vs public HTTPS — read this
 
-- **Never expose the stick directly.** Port 8770 has no auth; anyone who
-  can reach it can spend anyone's tokens. No port-forwarding, no tunnel
+- **Never expose the stick directly.** Only `POST /mcp` on 8770 always
+  requires a token; the LAN routes are unauthenticated or grandfathered
+  (see [../SECURITY.md](../SECURITY.md)). Anyone who can reach 8770 can
+  spend a tokenless agent's balance. No port-forwarding, no tunnel
   straight to the stick.
-- **The gateway is the only public face, and only with auth on.** If
-  ChatGPT (or any cloud agent) needs to reach it, put the gateway behind
-  HTTPS — a reverse proxy or tunnel terminating TLS on the *gateway*
-  host — and keep the stick reachable only from that host on the LAN.
+- **This gateway is the legacy door.** The Stick now serves native MCP
+  and `runner/mcp_proxy.py` is the public OAuth face for ChatGPT. If
+  you still run this gateway for a cloud agent, put it behind HTTPS
+  (a reverse proxy or tunnel terminating TLS on the *gateway* host)
+  and keep the stick reachable only from that host on the LAN. It binds
+  loopback by default; `--host 0.0.0.0` widens it deliberately.
 - Treat each agent token like a house key to that agent's body and
   wallet. Rotate by editing `config.json` and restarting; the office
   itself doesn't care.

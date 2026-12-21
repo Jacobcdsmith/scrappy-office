@@ -1,0 +1,19 @@
+# Local-only runner state — keys/tokens/config never commit.
+# Mirrors the runner patterns in the repo-root .gitignore so the
+# standalone hog deployment carries the same guarantee.
+residents.json
+residents.json.bak
+.secrets.json
+tick-journal.jsonl
+STOP
+.companion-secrets.json
+.companion-auth.json
+.runner.pid
+.env
+.env.*
+!.env.example
+*.local.json
+.key-sync.lock
+*.tmp
+*.bak*
+__pycache__/

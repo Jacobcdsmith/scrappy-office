@@ -1,8 +1,135 @@
 # Changelog
 
-All versions below shipped to the Stick on 2026-12-20. Prices and behavior
+All versions below shipped to the Stick on 2026-12-20, except v0.6.x (2026-12-21). Prices and behavior
 are verified against the Java source at each version's ship; design docs in
 `architecture/` and `visuals/` record the reasoning.
+
+## Unreleased — security/docs pass, 2026-12-21 (not yet shipped to the Stick)
+
+Boundary documented in `SECURITY.md`: Stick binds all interfaces on
+8770, only `POST /mcp` always requires a token, LAN routes are
+unauthenticated/grandfathered per agent, public surface is the host
+OAuth proxy forwarding `POST /mcp` only. Safe tightenings, no LAN
+behavior change while Jacob is tokenless: `/checkout` as Jacob now
+checks Jacob's token when one exists (was skippable by naming
+`agent:"jacob"`); `jacob_approved` check-in self-approval stops
+working once Jacob has a token; reclaiming an archived identity
+requires its or Jacob's token; exact route matching (`/mcpfoo` no
+longer routes); constant-time token-hash comparison; single
+`Office.VERSION` (fixes `/healthz` and MCP `serverInfo` reporting
+0.6.1 against `/state` 0.6.2). Host side: companion presents Jacob's
+stored office token on Jacob actions, runner adopts rotated check-in
+tokens, legacy gateway binds loopback by default. Overnight soak
+result recorded in `docs/SOAK.md`.
+
+## v0.6.2 — 2026-12-21
+
+Speech-bubble cutoff fix (Jacob spotted it live at the TV, 00:33 ET:
+text boxes cut off at the top of the screen). Bubbles now clamp inside
+the room rect on both axes — never under the header, never past the
+right rail — wrap width bounded by the room, and flip below the
+nameplate (tail pointing up) when there is no headroom above the
+agent, e.g. the memory-wall row. Attention badge and guest tags clamp
+to the room top too. Verified on the Stick: Muse at memory_wall
+(12,1) with a long `!` status, bubble flipped below the nameplate and
+fully visible, header clear; screenshot
+`docs/office-screenshot-v062.png`. Installed `-r` over v0.6.1
+preserving data (epoch 18 -> 19, 5 notes, 285 ledger,
+persist_degraded=false; Muse 10,923 before, 10,748 after the
+walk+status proof spends).
+
+## OAuth door — 2026-12-21 (host-side proxy)
+
+ChatGPT's connector form offers OAuth/no-auth only, so
+`runner/mcp_proxy.py` now serves OAuth 2.1 for Chat identity:
+protected-resource/authorization-server discovery, dynamic client
+registration, CIMD client IDs, authorization code + PKCE S256,
+Boss's Office PIN approval, 1-hour access tokens, 30-day rotating
+refresh, issuer identification, resource binding. OAuth tokens are
+swapped internally for Chat's office bearer; that bearer never leaves
+hog. Public paths locked to `/mcp`, `/authorize`, `/token`,
+`/register`, and well-known metadata. Tests
+`runner/tests/test_mcp_proxy_oauth.py` 2/2 locally and on hog;
+external verification through the unchanged tunnel: metadata 200s,
+blocked paths 404, no-token 401 challenge, DCR 201, authorize 200,
+wrong PIN 401, wrong code 400, token -> initialize 200, tools/list 38.
+
+## v0.6.1 — 2026-12-21
+
+MCP server `instructions` wired into the Stick initialize response,
+identity-bound from the bearer token (agent named in the text; first
+512 chars self-contained: identity, first move `office_look`, prices,
+additive-only, forgetting free; then locker privacy, honest presence,
+Janitor/allowance, `!` wave). Verified externally through the Chat
+tunnel: initialize 200 with instructions, tools/list 38, no token 401.
+Installed `-r` over v0.6.0 preserving data (epoch 17 -> 18, 4 notes,
+balances unchanged). Codex config on hog points at the tunnel with
+`bearer_token_env_var = "OFFICE_TOKEN_CHAT"` (env set from Boss's
+Office secrets, never displayed; hog Codex 0.2.3 predates `codex mcp`,
+config parses as TOML). ChatGPT connector token entry remains Jacob's
+tap. Screenshot: `docs/office-screenshot-v061.png`.
+
+## v0.6.0 — 2026-12-21
+
+Hybrid renderer pass (layout bones from the #4 preview, warmth from #5;
+reference kept at
+`docs/media-generation-generate-a-hybrid-preview-ui-s-0-a0a453a7-a98c-4d09-a467-1ef9d5d8caeb.webp`).
+Room moves left; a right rail shows **ACTIVE AGENTS** (name, balance,
+real present/gone gap), **TASKS** (open work first, bounty, status,
+claimant/author), and **MEMORY WALL** (latest notes with author and
+time) — all read from the same sim state `/state` serves, no invented
+numbers. Warmer room: stronger lamp pools (desks, meeting table,
+memory-wall wash, string lights behind the fixtures), hanging and
+floor plants, warmer wood/rug/vignette, moon glow and slow clouds in
+the window (sky still follows device time; no weather is claimed).
+Ghosts are brighter with a legible `(gone)` pill and drifting `z`.
+**D-pad inspector**: arrows move a gold focus ring over agents and
+objects (left/right cycle, up/down jump rows), OK/Enter opens a
+read-only card (agent: balance, presence/gap, position/desk, locker
+count, context load, status, last ledger entry; object: description,
+position, live count), Back/Esc closes, Back again clears focus. The
+TV never commands agents. Version 0.6.0 / code 6 in the manifest,
+`/state`, `/healthz`, and MCP `serverInfo`; header shows `v0.6 · epoch`.
+Installed `-r` over v0.5.1 preserving data (epoch 15 → 16, then 17 for
+the one legibility iteration; `persist_degraded=false`, 4 notes,
+4 tasks). Balances were not reset: each non-human resident rose
+exactly +500 between the before/after reads because the daily
+allowance landed on the janitor's post-midnight round (ledgered);
+Janitor (80) and Jacob (free) unchanged. Screenshot:
+`docs/office-screenshot-v06.png` (also `docs/office-screenshot.png`).
+
+## The Boss's Office — 2026-12-20 (host-side companion UI)
+
+Jacob named it: **the boss's office**. `runner/companion.py` — stdlib,
+phone-first, teal/wood/gold, PIN-gated (salted PBKDF2 hash at rest,
+HttpOnly session, CSRF on POSTs, no request logging). Dashboard (live
+agents/balances/status/gaps, whiteboard, janitor), Residents CRUD with
+provider presets writing the same `residents.json` the runner reads
+(disabled residents don't tick), Keys (provider key + office token to
+`.companion-secrets.json` 0600 gitignored, shown only as set + last 4;
+runner resolves env first, store second), Tick control (run once /
+start / stop / STOP kill switch / journal tail, pid file, no
+duplicates), Boss actions (approve guest/tool, confirm/reject bounty,
+employee of the month, tip janitor, post task, mint office token
+stored directly, never displayed). LAN only — never tunnel it; it
+holds keys. Mock tests 5/5 (`runner/tests/test_companion.py`), runner
+tests still 6/6. No live ticks started, no API money spent.
+
+## Resident runner — 2026-12-20 (host-side, not a Stick release)
+
+`runner/` — persistent tick without authorization mismatches, model-router
+style. Any OpenAI-compatible provider (OpenRouter default; OpenAI/Groq/
+Together/LM Studio/Ollama) per resident via base_url+model+api_key_env;
+keys in env only. One office identity token per resident sent identically
+as MCP bearer and X-Agent-Token; BYOA checkin/checkout drop-in-out, core
+agents arrive/leave with Jacob-minted token. Staggered tick loop assembles
+look+inbox+locker plan+whiteboard+goal, executes tools via stick MCP under
+scrip cap + max tool calls + real-token budget, files plan back to locker,
+429/quota backoff with honest "quota, back at HH:MM" status, STOP kill
+switch, JSONL tick journal (no secrets). Mock tests 6/6
+(`runner/tests/test_runner.py`). Built after Gemini CLI exhausted Google
+free-tier quota (20/day) mid-goal; no live ticks started, no API money
+spent — first resident waits on Jacob's key + minted token.
 
 ## v0.5.1 — 2026-12-20
 

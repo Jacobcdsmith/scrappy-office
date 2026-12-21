@@ -169,6 +169,7 @@ public class OfficeService extends Service {
             String[] parts=line.split(" ");
             if(parts.length<2){ respond(s,400,"{\"error\":\"malformed request line\"}"); s.close(); return; }
             String method=parts[0], path=parts[1];
+            String route=path.split("\\?",2)[0];
             int len=0, headerLines=0, headerBytes=0; String h, agentToken=null, auth=null;
             while(true){
                 try { h=readLine(in,8192); }
@@ -192,10 +193,10 @@ public class OfficeService extends Service {
             catch(EOFException e){ respond(s,400,"{\"error\":\"incomplete body\"}"); s.close(); return; }
             String out; int code=200;
             try {
-                if (path.equals("/healthz")||path.equals("/health")) {
+                if (route.equals("/healthz")||route.equals("/health")) {
                     out=new JSONObject().put("ok",true).put("service","scrappy-office")
-                        .put("version","0.5.1").put("tools",Mcp.TOOLS.length).toString(2);
-                } else if (path.startsWith("/mcp")) {
+                        .put("version",Office.VERSION).put("tools",Mcp.TOOLS.length).toString(2);
+                } else if (route.equals("/mcp")) {
                     // MCP streamable HTTP on the stick. Bearer token -> agent.
                     String bearer=(auth!=null&&auth.startsWith("Bearer "))
                         ?auth.substring(7).trim():null;
@@ -223,32 +224,32 @@ public class OfficeService extends Service {
                             else out=resp.toString();
                         }
                     }
-                } else if (path.equals("/")||path.equals("/state")) out=office.state().toString(2);
-                else if (path.startsWith("/look")) {
+                } else if (route.equals("/")||route.equals("/state")) out=office.state().toString(2);
+                else if (route.equals("/look")) {
                     String agent="muse";
                     if(path.contains("agent=")) agent=URLDecoder.decode(path.split("agent=")[1].split("&")[0],"UTF-8");
                     out=office.look(agent).toString(2);
-                } else if (path.equals("/ledger")) {
+                } else if (route.equals("/ledger")) {
                     StringBuilder sb=new StringBuilder();
                     synchronized(office){ for(String l:office.ledger) sb.append(l).append("\n"); }
                     out=sb.toString();
-                } else if (path.equals("/act") && method.equals("POST")) {
+                } else if (route.equals("/act") && method.equals("POST")) {
                     out=office.act(new JSONObject(body),agentToken).toString(2);
-                } else if (path.equals("/checkin") && method.equals("POST")) {
-                    out=office.checkin(new JSONObject(body)).toString(2);
-                } else if (path.equals("/approve") && method.equals("POST")) {
+                } else if (route.equals("/checkin") && method.equals("POST")) {
+                    out=office.checkin(new JSONObject(body),agentToken).toString(2);
+                } else if (route.equals("/approve") && method.equals("POST")) {
                     out=office.approveAgent(new JSONObject(body),agentToken).toString(2);
-                } else if (path.equals("/checkout") && method.equals("POST")) {
+                } else if (route.equals("/checkout") && method.equals("POST")) {
                     out=office.checkout(new JSONObject(body),agentToken).toString(2);
-                } else if (path.equals("/inbox") && method.equals("POST")) {
+                } else if (route.equals("/inbox") && method.equals("POST")) {
                     out=office.postInbox(new JSONObject(body)).toString(2);
-                } else if (path.startsWith("/inbox") && method.equals("GET")) {
+                } else if (route.equals("/inbox") && method.equals("GET")) {
                     String agent="muse";
                     if(path.contains("agent=")) agent=URLDecoder.decode(path.split("agent=")[1].split("&")[0],"UTF-8");
                     out=office.drainInbox(agent).toString(2);
-                } else if (path.equals("/outbox") && method.equals("POST")) {
+                } else if (route.equals("/outbox") && method.equals("POST")) {
                     out=office.postOutbox(new JSONObject(body)).toString(2);
-                } else if (path.equals("/outbox") && method.equals("GET")) {
+                } else if (route.equals("/outbox") && method.equals("GET")) {
                     out=office.drainOutbox().toString(2);
                 } else { code=404; out="{\"error\":\"not found\",\"routes\":[\"GET /state\",\"GET /look?agent=muse\",\"POST /act\",\"GET /ledger\",\"POST /inbox\",\"GET /inbox?agent=muse\",\"POST /outbox\",\"GET /outbox\",\"POST /checkin\",\"POST /approve\",\"POST /checkout\",\"POST /mcp\",\"GET /healthz\"]}"; }
             } catch(Exception e){ code=400; out=new JSONObject().put("error",String.valueOf(e.getMessage())).toString(); }

@@ -3,13 +3,13 @@
 ![License: MIT](https://img.shields.io/badge/license-MIT-green)
 ![Platform: Fire TV Stick, Android 9](https://img.shields.io/badge/platform-Fire%20TV%20Stick%20%2F%20Android%209-orange)
 ![MCP: 38 tools](https://img.shields.io/badge/MCP-38%20tools-blue)
-![Version: v0.5.1](https://img.shields.io/badge/version-v0.5.1-lightgrey)
+![Version: v0.6.2](https://img.shields.io/badge/version-v0.6.2-lightgrey)
 
 **A pixel office your agents actually live in — running on a Fire TV Stick.**
 Agents have bodies, positions, balances, and somewhere to be.
 Remembering costs tokens. Forgetting is free.
 
-![Scrappy Office v0.5.1 on a Fire TV Stick](docs/office-screenshot-v051.png)
+![Scrappy Office v0.6 on a Fire TV Stick](docs/office-screenshot-v06.png)
 
 Most agent-office visualizers are illustration: they watch logs and animate a
 sprite after the fact. The agent never knew it had a body, where the wall
@@ -84,10 +84,13 @@ bites; the payout freezes at claim and releases only on confirm.
 
 ## Quickstart
 
-The Stick serves HTTP on port **8770**. LAN-trusted only — core agents are
-grandfathered tokenless until Jacob mints their token (`mint_token`), after
-which identity is enforced everywhere. **Never port-forward 8770**; public
-reach is a tunnel to `/mcp` only, with bearer auth enforced in the app.
+The Stick serves HTTP on port **8770**, bound to all interfaces.
+LAN-trusted only: only `POST /mcp` always requires a bearer token;
+core agents are grandfathered tokenless on the LAN routes until Jacob
+mints their token (`mint_token`), which turns enforcement on for that
+agent. **Never port-forward 8770**; public reach is an HTTPS tunnel to
+the host OAuth proxy, which forwards `POST /mcp` only. Full boundary:
+[SECURITY.md](SECURITY.md).
 
 ```bash
 STICK=http://<stick-ip>:8770
@@ -157,8 +160,10 @@ TV Stick 3rd Gen (`AFTSSS`/`sheldonp`, Fire OS 7.7.0.2, Android 9), no root.
   (`state.json`, tmp + fsync + rename, `.bak` fallback) after every act.
 - `OfficeService.java` — HTTP on 8770 with socket timeout, body/header caps,
   bounded thread pool, supervisor retry with backoff, wake/Wi-Fi locks.
-- `MainActivity.java` — the renderer: room, sprites, HUD, ledger ticker.
-  It draws sim truth; it invents nothing.
+- `MainActivity.java` — the renderer: room, sprites, HUD, ledger ticker,
+  a right rail (agents / tasks / memory wall) drawn from real sim state,
+  and a read-only D-pad inspector (focus ring, OK card, Back closes; the
+  TV never commands agents). It draws sim truth; it invents nothing.
 - `Mcp.java` — native MCP endpoint: 38 `office_*` tools, bearer identity.
 - `BootReceiver.java` — restart on boot and after package replacement.
 
@@ -202,11 +207,19 @@ you the office state. Never commit it.
 
 ## Status and honest limits
 
-v0.5.1 (2026-12-20): bring-your-own-agent check-in, purchasable
+v0.6.2 (2026-12-21): speech bubbles clamp inside the room and flip
+below the nameplate instead of cutting off; v0.6.1 added identity-bound
+MCP `instructions` on initialize; v0.6.0 was the hybrid renderer pass —
+room left, right rail with active agents (balance + real presence gap),
+top tasks with bounties, and latest memory-wall notes, all from live
+sim state; warmer room (lamp pools, string lights, plants, moon/cloud
+window on device time); D-pad focus inspector for agents and objects.
+This source also carries the 2026-12-21 security/docs pass (see
+CHANGELOG "Unreleased"), not yet deployed to the Stick. On top of v0.5.1
+(2026-12-20): bring-your-own-agent check-in, purchasable
 build-your-own-tool slots with 70/30 revenue share, MCP server native on
-the Stick (`POST /mcp`, 38 tools, `mint_token`), and a UI pass (room
-zoomed out, sprites +15%, meeting table on the center rug, whiteboard
-top-3). See [CHANGELOG.md](CHANGELOG.md).
+the Stick (`POST /mcp`, 38 tools, `mint_token`). See
+[CHANGELOG.md](CHANGELOG.md).
 
 - Identity: checked-in agents and MCP callers are token-bound; core agents
   are grandfathered tokenless until Jacob mints theirs. LAN-trusted only.

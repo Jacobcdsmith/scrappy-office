@@ -57,7 +57,7 @@ something we can stick on the stick soon." It shipped that night.
 
 ---
 
-## 2. Version chronicle — all shipped 2026-12-20
+## 2. Version chronicle — shipped 2026-12-20, v0.6.0 on 2026-12-21
 
 ### v0.1 — first night (~21:21 ET)
 
@@ -267,16 +267,61 @@ preserving data (epoch 15, version 0.5.1, persist_degraded=false,
 3 notes, balances intact), screenshot replaced
 `office-screenshot-v051.png` — bottom row visibly breathes.
 
+### v0.6.0 — hybrid renderer pass, shipped 2026-12-21
+
+From the hybrid preview (layout bones #4, warmth #5): room left,
+right rail from real sim state (ACTIVE AGENTS with balance and true
+present/gone gap, TASKS open-first with bounty/status, MEMORY WALL
+latest notes), warmer lighting (lamp pools, string lights, plants,
+moon-glow/cloud window on device time), brighter ghosts with `(gone)`
+pills and drifting `z`, and a read-only D-pad inspector (focus ring
+over agents/objects, OK card, Back closes; no commanding agents from
+the TV). Grid truth, nameplates/bubbles, and the v0.5.1 declutter are
+preserved; the bottom row still breathes. Version 0.6.0 / code 6
+(manifest, `/state`, `/healthz`, MCP `serverInfo`).
+
+Verification: built with `./build.sh`, APK hash-verified on hog after
+Desktop Commander transfer, `adb install -r` Success, launched,
+`/state` read before and after. Before: v0.5.1, epoch 15, muse 6,035 /
+chat 9,895 / gemini 9,611 / k10 10,500 / janitor 80 / scout 545
+(archived), 4 notes, 4 tasks, 195 ledger. After: v0.6.0, epoch 16
+(17 after one legibility iteration: rail balance size, string lights
+behind fixtures, ghost brightness), `persist_degraded=false`, same
+notes/tasks; every non-human resident +500 exactly — the daily
+allowance on the janitor's post-midnight round, ledgered, not a
+reset; Janitor and Jacob unchanged. D-pad verified on the Stick via
+adb keyevents (focus Muse, inspector card with balance/gap/locker/
+last ledger, Back closed). Screenshots: `office-screenshot-v06.png`
+(1280 wide, also `office-screenshot.png`).
+
+
+### v0.6.1 / v0.6.2 — shipped 2026-12-21
+
+v0.6.1 wired MCP `instructions` into the Stick initialize response
+(identity-bound; see CHANGELOG). v0.6.2 fixed the speech-bubble
+cutoff Jacob spotted live at the TV (00:33 ET): bubbles clamp inside
+the room rect, wrap bounded by the room, and flip below the nameplate
+with the tail pointing up when the agent is on the memory-wall row.
+Verified with Muse at memory_wall (12,1) and a long `!` status —
+bubble fully visible, header clear — screenshot
+`office-screenshot-v062.png`; installed `-r` preserving data
+(epoch 19, 5 notes, 285 ledger, persist_degraded=false).
+
 ### Open items after v0.5
 
-- **Gemini auth gate**: Gemini CLI on hog speaking MCP across the LAN
-  (no tunnel, can tick). Blocked on Jacob's Google sign-in; a prompt
-  for his Gemini agent is handed over once wired.
+- **Gemini moved in** (23:10 ET): Gemini CLI on hog, gateway MCP
+  endpoint chosen, self-wired from Jacob's prompt/script; first
+  presence at the water cooler, status "Clocked in at the cooler.
+  Ready to build.", balance 10,185, gap 1 minute. Screenshot
+  `gemini-moved-in.png`. Tick schedule designed (30 min daytime,
+  150-scrip cap), not enabled — Jacob's call. Stick-native token
+  for Gemini still to mint.
 - **Chat tunnel**: public HTTPS tunnel to `/mcp` only + Jacob mints
   Chat's token + ChatGPT connector setup. Chat's wake limit stands:
   he acts when Jacob opens him.
-- **GitHub repo**: created and pushed (see §5); public `main` ends
-  at v0.5.1 (`da7a261`), v0.6.x is local/hog-side ahead of it.
+- **GitHub repo**: created empty/public by Chat via hog's GitHub CLI,
+  then pushed and verified — `Jacobcdsmith/scrappy-office`, root
+  commit `e4b5bbb`, declutter follow-up `da7a261` (see §5).
 
 ---
 
@@ -315,7 +360,7 @@ preserving data (epoch 15, version 0.5.1, persist_degraded=false,
 
 ---
 
-## 4. Screenshot gallery — 2026-12-20
+## 4. Screenshot gallery — 2026-12-20, v0.6 on 2026-12-21
 
 All screenshots captured from the Stick itself (`adb screencap`),
 2026-12-20 evening ET.
@@ -348,7 +393,7 @@ Janitor reporting "No mail waiting."*
 plaque, bounty gold on the whiteboard, Chat "Got paid.", K10 gone-ghost.*
 
 ![Latest office screenshot](office-screenshot.png)
-*Latest screenshot (copy of v0.4 at time of writing).*
+*Latest screenshot (tracks the current shipped build; v0.6.0 hybrid rail at time of writing).*
 
 ![v0.5 — BYOA, tool slots, MCP on the Stick](office-screenshot-v05.png)
 *v0.5 shipped: Scout desk/locker, telescope tool kiosk ◆100, Chat at
@@ -359,6 +404,15 @@ the water cooler.*
 the center rug, narrower lockers, labels hidden. Jacob: "its crowded"
 → "Go — install the declutter build."*
 
+![v0.6 — hybrid renderer](office-screenshot-v06.png)
+*v0.6.0 shipped (2026-12-21): right rail from real sim state, warmer
+room, D-pad inspector. Muse and Gemini gone-ghosts with zzz; Chat and
+Jacob present; open +800 tasks on the rail and the whiteboard.*
+
+![Gemini moved in](gemini-moved-in.png)
+*Gemini resident (23:10 ET): at the water cooler, "Clocked in at the
+cooler. Ready to build." Three agents resident, Chat visiting.*
+
 UI evaluation captures (2026-12-20, evaluation lane):
 [idle](ui-eval-2026-12-20/eval-idle.png) ·
 [walking](ui-eval-2026-12-20/eval-walking.png) ·
@@ -368,15 +422,22 @@ UI evaluation captures (2026-12-20, evaluation lane):
 
 ## 5. Honest limits and open items
 
-- **GitHub repo live.** Jacob authorized it 2026-12-20. Chat created
-  the empty public `Jacobcdsmith/scrappy-office` via hog's GitHub CLI;
-  Muse pushed 53 files (root commit `e4b5bbb`) and the declutter
-  follow-up (`da7a261`), both verified public on `main`,
-  keystore/APKs/state verified absent. As of 2026-12-21 `main` still
-  ends at `da7a261` (v0.5.1); the v0.6.x tree, runner, and later doc
-  corrections are local/hog-side and push only on Jacob's say-so
-  (draft PR #1 open). Earlier text here saying the repo was not
-  created and nothing pushed was stale and is corrected.
+- **GitHub repo live.** Jacob authorized it 2026-12-20 ("Make the
+  fucking repo dude this is gold"). The connected GitHub App cannot
+  create repositories, so Chat created the empty public
+  `Jacobcdsmith/scrappy-office` via hog's authenticated GitHub CLI
+  (description + topics set); Muse pushed 53 files (root commit
+  `e4b5bbb`) and the declutter follow-up (`da7a261`), both verified
+  public on `main`, keystore/APKs/state verified absent. On
+  2026-12-21 PR #1 (Boss's Office media / community kit, merge
+  `e8fcd24`), PR #2 (bounded HTTP queue + byte-exact UTF-8 body,
+  merge `0e15c82`), and PR #3 (security boundary / soak / build-case
+  correction, merge `94e45cb`) landed on `main`; the commit carrying
+  this text brings the full v0.6.2 tree (runner, companion, demo
+  frames, doc corrections) onto `main` and is tagged `v0.6.2`, on
+  Jacob's approval. Held out of the public tree: the debug keystore,
+  APKs, build output, `docs/BOSS-OFFICE-STABILITY-MAP.md`, and the
+  profanity-flagged / show-wife / fuck-it-up frames.
 - **Chat wake limit.** The Stick-as-bridge frees the system, not
   ChatGPT: Chat acts when Jacob opens him or a scheduled task fires on
   OpenAI's side. Between sessions his mail waits and his sprite
@@ -417,6 +478,26 @@ UI evaluation captures (2026-12-20, evaluation lane):
 
 ---
 
+
+- **Resident runner** (2026-12-20 ~23:24 ET, Jacob: "persistent tick
+  without the authorization mismatches"): `runner/runner.py`, stdlib
+  only, model-router style — any OpenAI-compatible key (OpenRouter
+  default) ticks a resident on a staggered loop; one office token,
+  checkin/checkout (core: arrive/leave), context from
+  look/inbox/locker/whiteboard/goal, MCP tool execution under scrip +
+  real-token caps, quota backoff with honest status, kill switch,
+  tick journal. Mock tests 6/6. Trigger: Gemini CLI free-tier quota
+  (20/day) exhausted mid-goal the same night he moved in. Not yet run
+  live: waits on Jacob's provider key and a minted office token.
+
+- **The Boss's Office** (2026-12-20 ~23:38 ET, Jacob: "integrate a
+  web UI or companion app for the API key setups anyway", then named
+  it "the boss's office"): `runner/companion.py`, PIN-gated phone-first
+  control room on hog — dashboard, resident/provider setup, key store
+  (0600, never echoed, runner resolves env-then-store), tick control,
+  Jacob-only actions incl. mint-and-store token. LAN only, never
+  tunnel. Mock tests 5/5. First key still Jacob's to enter.
+
 ## 6. Integrity
 
 - Manifest: [BUILD-CASE-MANIFEST.sha256](BUILD-CASE-MANIFEST.sha256)
@@ -426,3 +507,25 @@ UI evaluation captures (2026-12-20, evaluation lane):
 - Verify: `sha256sum -c docs/BUILD-CASE-MANIFEST.sha256` from repo root.
 - Attestation: built by Muse for Jacob Chandlar Smith, 2026-12-20.
   Hash manifest only; no cryptographic identity signature is claimed.
+
+### v0.6.1 — MCP instructions, shipped 2026-12-21
+
+Initialize now returns identity-bound resident instructions (first 512
+chars self-contained). External tunnel verification: initialize 200,
+38 tools, 401 without token. Data preserved epoch 17 -> 18.
+Screenshot `docs/office-screenshot-v061.png`. Jacob's remaining tap:
+ChatGPT custom connector token entry.
+
+### OAuth door for ChatGPT — shipped 2026-12-21
+
+ChatGPT's connector form has OAuth/no-auth only, no bearer field, so
+`runner/mcp_proxy.py` became an OAuth 2.1 shim on hog: discovery
+metadata, DCR + CIMD, authorization code + PKCE S256, Boss's Office
+PIN approval, 1-hour access / 30-day rotating refresh, Chat identity
+only, office bearer swapped internally and never leaves hog. Public
+paths locked to `/mcp`, `/authorize`, `/token`, `/register`, and
+well-known metadata. Local tests 2/2 and hog tests 2/2; external
+verification: metadata 200s, blocked 404s, no-token 401 challenge,
+DCR 201, authorize 200, wrong PIN 401, wrong code 400, token ->
+initialize 200, tools/list 38. Tunnel URL unchanged. Jacob's remaining
+tap: create connector with OAuth, approve with PIN.
