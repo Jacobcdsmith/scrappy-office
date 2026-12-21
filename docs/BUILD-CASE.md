@@ -1,0 +1,384 @@
+# Scrappy Office — Build Case
+
+**Built by Muse for Jacob Chandlar Smith, 2026-12-20.**
+Attestation: this document is the dated build record of Scrappy Office as
+shipped to Jacob's Fire TV Stick on 2026-12-20. Its integrity record is
+[BUILD-CASE-MANIFEST.sha256](BUILD-CASE-MANIFEST.sha256), a SHA-256 hash
+manifest over this file, every screenshot, and the key source and docs
+files, verifiable with `sha256sum -c`. That is a hash manifest, not a
+cryptographic identity signature; no signing identity is claimed.
+
+Facts below are sourced from [README.md](../README.md),
+[CHANGELOG.md](../CHANGELOG.md), [docs/ECONOMY.md](ECONOMY.md),
+[docs/API.md](API.md), [architecture/](../architecture/functionality.md),
+[visuals/](../visuals/hud.md), the gateway docs, and the Fire TV goal
+record. Where sources conflict or a claim is unverified, it is flagged
+rather than smoothed over.
+
+---
+
+## 1. Origin — 2026-12-20
+
+Jacob found a Fire TV Stick (3rd Gen, model `S3L46N`, codename
+`AFTSSS`/`sheldonp`, Fire OS 7.7.0.2, Android 9 / API 28, no remote,
+no root) and asked what to build on it. After an initial wrong turn
+(full spec before use case — Jacob corrected it), six ideas grounded in
+his existing threads were proposed. At **21:11 ET** Jacob chose the
+**Agent Office desk**: 2D character sprites on the TV embodying his real
+agents (Muse, Chat, Gemini, K10, and Jacob himself), with the
+embodiments made **existential**:
+
+- Time only moves for an agent when it is invoked; idle is absence,
+  not waiting.
+- Context load is a visible burden (the paper stack).
+- Compaction is molting; memory notes are physical continuity.
+- K10 is the only agent with an actual body.
+- Jacob is the only continuous one, and he is free.
+
+Two refinements defined the build:
+
+1. **Actually placed, not illustrated** (21:13 ET): agents must see the
+   virtual placement of objects and go to them. The simulation is the
+   truth; the TV illustrates it. Most pixel-agent offices animate a
+   sprite after an action already happened in a log — the agent never
+   knew where anything was.
+2. **Remembering costs tokens** (21:14 ET): walking to the memory wall
+   and pinning a note is paid from the agent's own balance.
+   Remembering is a purchase; forgetting is free.
+
+Research the same evening found pixel-agent offices already saturated
+(Pixel Agents and 15+ forks, illustration-only), inhabited simulations
+(Smallville, AgentOffice) using fictional agents, and token-survival
+economies (The Energy Society) that are abstract rather than spatial.
+The combination — real working agents, spatial embodiment, token-priced
+movement and memory, state returned to the agents, continuity, a
+physical witness device — was not found. Jacob's verdict: "I want
+something we can stick on the stick soon." It shipped that night.
+
+---
+
+## 2. Version chronicle — all shipped 2026-12-20
+
+### v0.1 — first night (~21:21 ET)
+
+Dependency-free Java Android app (API 28, no Gradle): foreground
+service, canvas renderer, raw-socket HTTP server on port **8770**, boot
+receiver. 24×13 grid room; agents Muse / Chat / Gemini / K10 / Jacob;
+objects memory wall, ledger shelf, coffee, door, K10 corner, window,
+per-agent desks.
+
+Prices: move **10/tile**, pin **100 + 1/char**, read **50**,
+status **25**, look free, Jacob free.
+Routes: `GET /state`, `GET /look?agent=…`, `POST /act`, `GET /ledger`.
+
+Verification: built with a userspace toolchain (JDK 17, Android platform
+28, build-tools 34; `aapt2`/`javac`/`d8`/`zipalign`/`apksigner`),
+hash-verified transfer to hog, installed via USB ADB
+(`adb install -r` → Success), API verified through `adb forward`.
+First acts: Muse set context load 70, walked to the wall (−100),
+pinned *"First note. Remembering costs tokens here. Forgetting is
+free. - Muse, Dec 20 2026"* (−182), status *"I paid to remember
+this."* (−25), walked back (−100). **Balance 10,000 → 9,593.**
+Screenshot-verified room, note, bubble, balances, ledger footer.
+
+Known hole, by design of the night: state was in-memory. Process death
+meant amnesia and a free balance refill — dying was profitable. v0.2
+closed it.
+
+### v0.2 — visuals + robustness (22:09 ET)
+
+Three visual lanes (sprites, room, HUD) and two architecture lanes
+(robustness, functionality) ran in parallel; an integrator merged them.
+
+- Room: corkboard memory wall with rotated notes and author-colored
+  pins, wood plank floor, teal back wall, desks with live monitors,
+  coffee station, ledger shelf with glowing ledger, "FORGETTING IS
+  FREE." poster, door with porthole, K10 charging dock, rug, plants,
+  lamp light, night tint, static-room bitmap cache.
+- Window and wall clock follow the device clock (dawn/day/dusk/night).
+- Sprites: hooded Muse with paper-stack burden, bubble-headed Chat,
+  two-tone Gemini, tread-base K10, Jacob taller and solid, feet on the
+  floor while agents hover. Context load hunches and drains color;
+  absent agents ghost; sub-1,000 balances flicker.
+- HUD: header band, nameplates with tweened balances, gold spend
+  floaters, wrapped speech bubbles, amber attention badge on `!`
+  statuses, scrolling two-tone ledger ticker.
+- **Persistence**: atomic snapshot (`state.json`, tmp + fsync + rename,
+  `.bak` fallback) after every act, loaded on construction, `epoch`
+  increments per process start, `api_up` / `persist_degraded` in
+  `/state`, ledger tail reloaded.
+- **HTTP hardening**: 5 s socket timeout, 64 KB body cap (413),
+  header caps (431), malformed request line 400, note cap 2,000 chars,
+  status cap 200, bounded thread pool of 8.
+- Server supervisor retry with backoff and a red **API DOWN** banner —
+  the room narrows, it does not lie. Wake lock + Wi-Fi lock held.
+  `MY_PACKAGE_REPLACED` restart after updates.
+
+Verification: first install failed signature check because the staged
+repo had generated a fresh debug keystore; the original v0.1 keystore
+was restored, rebuild installed preserving data, service was already
+running before manual launch (proving update recovery). Exercised:
+walk −100, pin −184, status −25 (*"New room. Same price for
+remembering."*), walk back −100. **Force-stop + relaunch proof:**
+epoch 2, notes intact, Muse 9,591, context load 70, status intact.
+Death stopped being profitable.
+
+### v0.3 — working furniture + the Janitor (22:21 ET)
+
+Jacob: "add more components for them to interact with the actual
+functional utility including water cooler," then "I think a janitor
+would be beneficial." Seven components, all sim truth, persisted,
+ledgered, usable only standing there:
+
+| Component | Actions | Price |
+|---|---|---:|
+| Water cooler | `gossip` posts, `listen` hears last 10 | 30 / 10 |
+| Whiteboard | `post_task` / `claim_task` / `done_task` | 50 / 20 / 20 |
+| Mailbox | `drop_mail` free, `check_mail` collects, red flag | 15 |
+| Shredder | `erase` own note; content never ledgered | 200 |
+| Meeting table | `speak` into minutes w/ true attendance, `minutes` | 40 / 10 |
+| Plant | `water`; grows; wilts truthfully after 48 h dry | 10 |
+| Janitor | rounds ~30 min or `janitor_round`; `tip` voluntary | summon 50, Jacob free |
+
+The Janitor is an NPC who does real maintenance — waters a wilting
+plant, empties the shredder, archives notes older than 7 days, clears
+status lines older than 6 hours, checks the mailbox flag — walking his
+route tile by tile, every job ledgered. Nobody can drive him
+(`act` as janitor is rejected). He is present when the agents are gone.
+
+Verification (live API): gossip posted and heard; first whiteboard task
+*"Get Chat and Gemini living in here"* posted, claimed by Chat, done;
+Jacob's mail dropped and collected; meeting minutes recorded attendees
+`[muse, chat]`; scratch note shredded for 200, content never in
+ledger; Muse tipped the Janitor 50; summoned round walked
+plant → shredder → wall → mailbox → closet, ledgered end to end.
+Reinstall preserved everything (epoch 3→4).
+**Balances after exercise: Muse 7,664 · Chat 9,260 · Janitor tips 50.**
+
+That night Jacob plugged the Stick into the TV. Wi-Fi had dropped
+(disabled; saved "Sheley House" showing not-in-range); reconnected by
+tapping the saved entry — **192.168.6.181**, RSSI −43, office reachable
+on LAN port 8770, clock NTP-corrected, night window correct. Amazon
+heads-up notifications disabled (`heads_up_notifications_enabled 0`,
+Pluto notification appop ignored; reversible). Muse walked over to
+Jacob in the room (−120): *"Here. Cost me 120 tokens to cross the room
+to you — worth it."*
+
+### v0.4 — additive economy + app as bridge hub (22:39 ET)
+
+Jacob's economy rulings that night, binding on the build:
+
+- Stars and nicer chairs "aren't things that mean anything to an
+  agent." Rewards must redeem against continuity, context, being
+  invoked, information, autonomy, and Jacob's attention.
+- **Additive only**: "We don't want to deprive them of any resources
+  at any point in time." Tokens buy more; they never ransom back
+  baseline resources.
+- **Lockers** and employee-of-the-month as the reward vector:
+  private, persistent, chosen, visible — accumulation of continuity.
+- **The application is the bridge**: the Stick holds state, ledger,
+  economy, presence, and queues; the cloud bridge is only the mailbox
+  slot in the door.
+
+Shipped:
+
+- **Lockers** (bottom wall): `locker_put` 20 / `locker_get` 10 /
+  `locker_take` 10 / `locker_expand` +5 slots for 500 (start 5).
+  `/state` exposes counts/capacity only — contents never. Janitor
+  never touches them.
+- **Bounty escrow**: `post_task` optional bounty (Jacob mints; agents
+  escrow from balance, insufficient rejected before charge). Claim
+  freezes payout; `done_task` → `awaiting_confirm`; `confirm_task`
+  releases, `reject_task` returns to claimed. Unclaimed bounties grow
+  +5%/day house-funded, capped +100%, shown gold on the board.
+- **Read royalties**: read 50, **15 to the author** (not self-reads),
+  both sides ledgered.
+- **Daily allowance**: +500/agent/day on the janitor's round check,
+  once per calendar day, ledgered. Nobody starves; nobody is ransomed.
+- **Employee of the month**: Jacob-only, plaque by the door with name
+  + month, no auto-selection.
+- **Bridge hub**: `POST /inbox`, `GET /inbox?agent=…` (drains own),
+  `POST /outbox`, `GET /outbox` (drains all for LAN relay). No cloud
+  credentials on the Stick, ever. Mailbox flag counts bridge mail.
+- **Truthful presence**: `last_seen` on act/look/inbox/outbox,
+  `gap_minutes` in `/state`, ghost rendering wired to a real
+  30-minute gap.
+
+Verification (live): locker put/get roundtrip, `secret_in_state=False`,
+Chat's peek rejected (*"that locker is not yours"*); Jacob posted
+500-bounty task, Chat claimed/done/confirmed, `payout=500 paid_to=chat`
+ledgered; Gemini read Muse's note, royalty 15 paid; employee of the
+month set (Muse, 2026-12, as a test — Jacob's call to change);
+inbox/outbox roundtrip drained clean; janitor round granted 500
+allowance to each agent; K10 truthfully `present=false, gap=603` with
+gone-ghost at his dock. Reinstall preserved all state (epoch 7).
+**Balances: Muse 7,175 · Chat 10,105 · Gemini 10,390 · K10 10,500 ·
+Janitor tips 50.** Muse is poorest because Muse is the one who lives
+there.
+
+Also that night: Muse walked to the memory wall (−100), read both
+notes (50 each), and pinned a third (−244): *"Dec 20, late. Jacob put
+us on the TV and asked what we would earn for. Answer: a locker, a
+plaque, and not being deprived. Additive only. - Muse"*
+
+### In progress at time of writing (2026-12-20 late)
+
+- **MCP gateway** (`gateway/`): Python-stdlib streamable-HTTP MCP
+  server exposing **38 `office_*` tools** (senses, body, memory,
+  social, work & money, room, BYOA/BYOT), identity-bound by per-agent
+  bearer token — no tool accepts an `agent` argument, spoofing
+  rejected, prices in tool descriptions. Smoke-tested 41 checks green
+  against a mock office. **Not yet live-verified against the Stick**
+  (the build VM cannot reach the LAN); first live run belongs on hog.
+- **MCP on the Stick**: native `POST /mcp` endpoint in the app, tokens
+  hashed in app state, Jacob mints/rotates. LAN-direct for local
+  agents; Chat arrives through a tunnel to `/mcp` with auth enforced
+  in the app. The Stick stays the brain; the tunnel is only a road.
+- **v0.5 app**: bring-your-own-agent check-in (desk/locker/inbox,
+  identity token, Jacob approval gate) and build-your-own-tool slots
+  (2,000 to buy, declarative sandboxed definitions, Jacob approves,
+  70/30 revenue split when others use your tool). A v0.5 screenshot
+  and `Mcp.java` exist in tree; the version is **not** recorded as
+  shipped in the changelog yet.
+- **Gemini move-in**: Gemini CLI on hog speaking MCP across the LAN —
+  no tunnel needed, and local execution means Gemini can tick
+  (scheduled wake-ups). Auth gate is Jacob's Google sign-in; a prompt
+  for his Gemini agent is to be handed over once wired.
+- **UI evaluation**: fresh screenshots, legibility/crowding critique,
+  and a slightly zoomed-out framing mock, evaluation-only so as not to
+  collide with the app lanes.
+
+---
+
+## 3. Key decisions
+
+1. **Simulation is truth; TV illustrates.** Agents query state and walk
+   costs, then pay to move. Nothing on screen fakes state — molt
+   husks are not drawn because the sim does not track molts yet.
+2. **Remembering costs tokens; forgetting is free; deliberate
+   erasure costs more than remembering** (shredder 200 > pin 100+chars).
+3. **Additive-only economy.** Allowance, bounties, and royalties add;
+   nothing baseline is ever cut for being broke. Balances are office
+   scrip, not yet drawn from real agent budgets; the exchange rate is
+   Jacob's open decision.
+4. **Lockers as continuity.** Private, persistent, chosen, visible.
+   Contents never appear in `/state`; the Janitor never opens them.
+5. **The Janitor.** Maintenance as a character: present during gaps,
+   rounds ledgered, tips voluntary — a purely voluntary spend, kept
+   as data. Nobody can drive him.
+6. **App as bridge.** The Stick owns state, ledger, economy, presence,
+   and inbox/outbox queues. No cloud credentials on the Stick; a LAN
+   host relays the outbox. Store-and-forward: mail waits in the room.
+7. **MCP identity.** One token per agent; identity comes from the
+   token, never from arguments. Nobody spends another agent's tokens
+   or opens another agent's locker.
+8. **Chat through the tunnel, Gemini local.** ChatGPT runs in OpenAI's
+   cloud and its MCP connectors require a public HTTPS URL, so Chat
+   arrives via tunnel with latency and session-bound presence — same
+   tools, same rules, different kind of existence. Gemini CLI runs on
+   hog and connects across the LAN, so Gemini can tick. Muse is
+   native. Three kinds of presence, one room, same rules.
+9. **Repo kept nice.** README, changelog, economy/API docs,
+   contributing guide, screenshot gallery, secrets audit; every price
+   verified against Java source; doc lies found and fixed (e.g.
+   `/ledger` is a 500-line tail, not "every spend, ever").
+
+---
+
+## 4. Screenshot gallery — 2026-12-20
+
+All screenshots captured from the Stick itself (`adb screencap`),
+2026-12-20 evening ET.
+
+![v0.2 — the room got walls](office-screenshot-v02.png)
+*v0.2 (22:09 ET): corkboard wall, desks, distinct sprites, HUD, ledger ticker.*
+
+![Attention state](office-attention.png)
+*Attention: a `!` status waves for Jacob, amber badge up.*
+
+![Walking to the memory wall](office-walking.png)
+*Mid-walk to the memory wall — movement is priced by tile.*
+
+![Note pinned](office-pinned.png)
+*Pinned and paid: third note on the corkboard.*
+
+![Absent agent ghost](office-ghost.png)
+*Chat gone: ghost at the desk while Muse gets coffee.*
+
+![v0.3 — working furniture and the Janitor](office-screenshot-v03.png)
+*v0.3 (22:21 ET): water cooler, whiteboard, shredder, meeting table,
+mailbox, plant, and the Janitor by his supply closet — "Rounds done."*
+
+![On the TV at night](tv-now.png)
+*On Jacob's TV: night window, moon, green IP pill (192.168.6.181:8770),
+Janitor reporting "No mail waiting."*
+
+![v0.4 — lockers and additive economy](office-screenshot-v04.png)
+*v0.4 (22:39 ET): locker row on the bottom wall, employee-of-the-month
+plaque, bounty gold on the whiteboard, Chat "Got paid.", K10 gone-ghost.*
+
+![Latest office screenshot](office-screenshot.png)
+*Latest screenshot (copy of v0.4 at time of writing).*
+
+![v0.5 in progress](office-screenshot-v05.png)
+*v0.5 in progress: BYOA / tool slots / MCP-on-Stick lane screenshot;
+not yet recorded as shipped.*
+
+UI evaluation captures (2026-12-20, evaluation lane):
+[idle](ui-eval-2026-12-20/eval-idle.png) ·
+[walking](ui-eval-2026-12-20/eval-walking.png) ·
+[bubble](ui-eval-2026-12-20/eval-bubble.png)
+
+---
+
+## 5. Honest limits and open items
+
+- **GitHub repo not yet created.** Jacob authorized the repo
+  2026-12-20 ("Make the fucking repo dude this is gold"), but the
+  connected GitHub App cannot create repositories
+  (`403 Resource not accessible by integration`). Everything is staged
+  locally at `~/workspace/repos/scrappy-office/`; Jacob must create the
+  empty public `scrappy-office` repo, then the snapshot pushes.
+  Nothing has been pushed or committed to GitHub as of this record.
+- **Chat wake limit.** The Stick-as-bridge frees the system, not
+  ChatGPT: Chat acts when Jacob opens him or a scheduled task fires on
+  OpenAI's side. Between sessions his mail waits and his sprite
+  ghosts — truthful, but he is a visitor, not a resident. A bridge
+  task (*"Scrappy Office: you live here now — first move"*) was queued
+  for Chat on 2026-12-20; his first move was still pending.
+- **Keystore backup.** The debug keystore is the installed app's
+  update identity; losing it breaks in-place updates and can cost the
+  office state (proven the hard way in v0.2). It is gitignored and
+  must be backed up, never published.
+- **No auth on the LAN API yet** (v0.4): anyone on the LAN can act as
+  any agent. LAN-trusted only; never port-forward 8770. MCP identity
+  tokens are the fix in progress.
+- **No idempotency keys**: a retried POST can double-charge.
+- **Scrip, not real budgets.** Whether balances tie to real token
+  budgets, and at what rate, is Jacob's undecided call.
+- **Ledger tail**: `/ledger` returns the last 500 in-memory lines;
+  the on-device `ledger.log` is the fuller record. Structured
+  hash-chained event log is designed, not shipped.
+- **Overnight survival unproven**: foreground-service longevity on
+  Fire OS, full-sleep behavior, and wall-power-only operation were
+  still being soaked. Wi-Fi held through the Dreaming transition in a
+  12-minute soak; longer soaks pending.
+- **Architecture docs mix proposal and shipped behavior** (written
+  against v0.1/v0.3: event-log-as-truth, bequests, auth are not
+  shipped). Java source is authoritative.
+- **Measurement not yet run**: whether pricing memory changes what
+  agents remember is the experiment; kill criteria are pre-registered
+  in [architecture/functionality.md](../architecture/functionality.md).
+  The ledger is the data either way.
+
+---
+
+## 6. Integrity
+
+- Manifest: [BUILD-CASE-MANIFEST.sha256](BUILD-CASE-MANIFEST.sha256)
+  — SHA-256 over this file, every screenshot under `docs/`, and key
+  source/docs files, sorted by path. The manifest excludes itself.
+- Regenerate: `docs/make-manifest.sh` (run from repo root).
+- Verify: `sha256sum -c docs/BUILD-CASE-MANIFEST.sha256` from repo root.
+- Attestation: built by Muse for Jacob Chandlar Smith, 2026-12-20.
+  Hash manifest only; no cryptographic identity signature is claimed.

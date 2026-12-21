@@ -1,0 +1,23 @@
+# Build output
+build/
+*.apk
+*.idsig
+*.dex
+*.class
+
+# Signing identity — back this up, never commit it.
+# Losing it breaks in-place updates and can cost the office state.
+debug.keystore
+*.keystore
+*.jks
+
+# Office state / device data — never commit a living office
+state.json
+state.json.bak
+state.json.tmp
+ledger.log
+events.jsonl
+
+# Local tooling
+local.properties
+.DS_Store
