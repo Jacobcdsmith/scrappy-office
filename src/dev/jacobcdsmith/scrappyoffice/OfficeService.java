@@ -15,7 +15,19 @@ public class OfficeService extends Service {
     public static volatile String serverError = null;
     private ServerSocket server;
     private volatile boolean running;
-    private final ExecutorService pool = Executors.newFixedThreadPool(8);
+    static final int HTTP_WORKERS = 8;
+    static final int HTTP_QUEUE = 32;
+    private final ExecutorService pool = createHttpPool();
+
+    // Bounded queue: a fixed pool alone still queues without limit, so a
+    // burst (or slow-loris trickle) grows memory instead of shedding load.
+    // AbortPolicy makes saturation an explicit RejectedExecutionException
+    // at accept time, answered with 503 below.
+    static ExecutorService createHttpPool() {
+        return new ThreadPoolExecutor(HTTP_WORKERS, HTTP_WORKERS, 0L,
+            TimeUnit.MILLISECONDS, new ArrayBlockingQueue<>(HTTP_QUEUE),
+            new ThreadPoolExecutor.AbortPolicy());
+    }
     private PowerManager.WakeLock wakeLock;
     private WifiManager.WifiLock wifiLock;
     public IBinder onBind(Intent i){ return null; }
@@ -74,7 +86,14 @@ public class OfficeService extends Service {
                 while (running) {
                     final Socket s=server.accept();
                     try { pool.execute(()->handle(office,s)); }
-                    catch(RejectedExecutionException e){ try{s.close();}catch(Exception ignored){} }
+                    catch(RejectedExecutionException e){
+                        // Explicit rejection, not a silent close: tell the
+                        // caller we are saturated so it can back off/retry.
+                        try { s.setSoTimeout(1000);
+                              respond(s,503,"{\"error\":\"server busy: worker queue full\"}"); }
+                        catch(Exception ignored){}
+                        try{s.close();}catch(Exception ignored){}
+                    }
                 }
             } catch(Exception e) {
                 apiUp=false; serverError=String.valueOf(e);
@@ -89,23 +108,73 @@ public class OfficeService extends Service {
 
     private void respond(Socket s,int code,String out) throws Exception {
         byte[] bytes=out.getBytes(StandardCharsets.UTF_8);
+        String reason;
+        switch(code){
+            case 200: reason="OK"; break;
+            case 202: reason="Accepted"; break;
+            case 400: reason="Bad Request"; break;
+            case 401: reason="Unauthorized"; break;
+            case 404: reason="Not Found"; break;
+            case 405: reason="Method Not Allowed"; break;
+            case 413: reason="Payload Too Large"; break;
+            case 431: reason="Request Header Fields Too Large"; break;
+            case 503: reason="Service Unavailable"; break;
+            default:  reason="Status"; break;
+        }
         OutputStream os=s.getOutputStream();
-        os.write(("HTTP/1.1 "+code+" OK\r\nContent-Type: application/json\r\nContent-Length: "+bytes.length+"\r\nConnection: close\r\n\r\n").getBytes(StandardCharsets.UTF_8));
+        os.write(("HTTP/1.1 "+code+" "+reason+"\r\nContent-Type: application/json\r\nContent-Length: "+bytes.length+"\r\n"
+            +(code==503?"Retry-After: 1\r\n":"")+"Connection: close\r\n\r\n").getBytes(StandardCharsets.UTF_8));
         os.write(bytes); os.flush();
+    }
+
+    // Read one header line as raw bytes (CRLF or LF terminated), capped.
+    // Headers and body share one stream, so nothing may buffer past the
+    // header/body boundary the way a BufferedReader would.
+    static String readLine(InputStream in,int maxBytes) throws IOException {
+        ByteArrayOutputStream buf=new ByteArrayOutputStream();
+        int c; boolean any=false;
+        while((c=in.read())>=0){
+            any=true;
+            if(c=='\n') break;
+            buf.write(c);
+            if(buf.size()>maxBytes) throw new IOException("line too large");
+        }
+        if(!any) return null;
+        byte[] b=buf.toByteArray(); int n=b.length;
+        if(n>0 && b[n-1]=='\r') n--;
+        return new String(b,0,n,StandardCharsets.UTF_8);
+    }
+
+    // Content-Length counts bytes, not chars: read exactly that many
+    // bytes, then decode UTF-8 once. (Reading len chars from a Reader
+    // over-reads/hangs on any multibyte body.)
+    static byte[] readExactly(InputStream in,int len) throws IOException {
+        byte[] body=new byte[len]; int off=0;
+        while(off<len){
+            int r=in.read(body,off,len-off);
+            if(r<0) throw new EOFException("short body: "+off+" of "+len+" bytes");
+            off+=r;
+        }
+        return body;
     }
 
     private void handle(Office office, Socket s) {
         try {
             s.setSoTimeout(5000);
-            BufferedReader in=new BufferedReader(new InputStreamReader(s.getInputStream(),StandardCharsets.UTF_8));
-            String line=in.readLine();
+            InputStream in=new BufferedInputStream(s.getInputStream());
+            String line;
+            try { line=readLine(in,8192); }
+            catch(IOException e){ respond(s,431,"{\"error\":\"request line too large\"}"); s.close(); return; }
             if(line==null){s.close();return;}
             String[] parts=line.split(" ");
             if(parts.length<2){ respond(s,400,"{\"error\":\"malformed request line\"}"); s.close(); return; }
             String method=parts[0], path=parts[1];
             int len=0, headerLines=0, headerBytes=0; String h, agentToken=null, auth=null;
-            while((h=in.readLine())!=null && !h.isEmpty()){
-                if(++headerLines>32 || (headerBytes+=h.length())>8192){
+            while(true){
+                try { h=readLine(in,8192); }
+                catch(IOException e){ respond(s,431,"{\"error\":\"headers too large\"}"); s.close(); return; }
+                if(h==null || h.isEmpty()) break;
+                if(++headerLines>32 || (headerBytes+=h.getBytes(StandardCharsets.UTF_8).length)>8192){
                     respond(s,431,"{\"error\":\"headers too large\"}"); s.close(); return;
                 }
                 if(h.toLowerCase().startsWith("authorization:"))
@@ -118,8 +187,9 @@ public class OfficeService extends Service {
                 }
             }
             if(len<0 || len>65536){ respond(s,413,"{\"error\":\"body too large: max 65536\"}"); s.close(); return; }
-            StringBuilder body=new StringBuilder();
-            for(int i=0;i<len;i++){ int c=in.read(); if(c<0)break; body.append((char)c); }
+            String body;
+            try { body=new String(readExactly(in,len),StandardCharsets.UTF_8); }
+            catch(EOFException e){ respond(s,400,"{\"error\":\"incomplete body\"}"); s.close(); return; }
             String out; int code=200;
             try {
                 if (path.equals("/healthz")||path.equals("/health")) {
@@ -138,7 +208,7 @@ public class OfficeService extends Service {
                         code=405; out="{\"error\":\"POST JSON-RPC to /mcp\"}";
                     } else {
                         Mcp mcp=new Mcp(office);
-                        String trimmed=body.toString().trim();
+                        String trimmed=body.trim();
                         if(trimmed.startsWith("[")){
                             JSONArray batch=new JSONArray(trimmed), respArr=new JSONArray();
                             for(int i=0;i<batch.length();i++){
@@ -163,21 +233,21 @@ public class OfficeService extends Service {
                     synchronized(office){ for(String l:office.ledger) sb.append(l).append("\n"); }
                     out=sb.toString();
                 } else if (path.equals("/act") && method.equals("POST")) {
-                    out=office.act(new JSONObject(body.toString()),agentToken).toString(2);
+                    out=office.act(new JSONObject(body),agentToken).toString(2);
                 } else if (path.equals("/checkin") && method.equals("POST")) {
-                    out=office.checkin(new JSONObject(body.toString())).toString(2);
+                    out=office.checkin(new JSONObject(body)).toString(2);
                 } else if (path.equals("/approve") && method.equals("POST")) {
-                    out=office.approveAgent(new JSONObject(body.toString()),agentToken).toString(2);
+                    out=office.approveAgent(new JSONObject(body),agentToken).toString(2);
                 } else if (path.equals("/checkout") && method.equals("POST")) {
-                    out=office.checkout(new JSONObject(body.toString()),agentToken).toString(2);
+                    out=office.checkout(new JSONObject(body),agentToken).toString(2);
                 } else if (path.equals("/inbox") && method.equals("POST")) {
-                    out=office.postInbox(new JSONObject(body.toString())).toString(2);
+                    out=office.postInbox(new JSONObject(body)).toString(2);
                 } else if (path.startsWith("/inbox") && method.equals("GET")) {
                     String agent="muse";
                     if(path.contains("agent=")) agent=URLDecoder.decode(path.split("agent=")[1].split("&")[0],"UTF-8");
                     out=office.drainInbox(agent).toString(2);
                 } else if (path.equals("/outbox") && method.equals("POST")) {
-                    out=office.postOutbox(new JSONObject(body.toString())).toString(2);
+                    out=office.postOutbox(new JSONObject(body)).toString(2);
                 } else if (path.equals("/outbox") && method.equals("GET")) {
                     out=office.drainOutbox().toString(2);
                 } else { code=404; out="{\"error\":\"not found\",\"routes\":[\"GET /state\",\"GET /look?agent=muse\",\"POST /act\",\"GET /ledger\",\"POST /inbox\",\"GET /inbox?agent=muse\",\"POST /outbox\",\"GET /outbox\",\"POST /checkin\",\"POST /approve\",\"POST /checkout\",\"POST /mcp\",\"GET /healthz\"]}"; }
