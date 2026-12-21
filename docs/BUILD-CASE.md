@@ -275,7 +275,8 @@ preserving data (epoch 15, version 0.5.1, persist_degraded=false,
 - **Chat tunnel**: public HTTPS tunnel to `/mcp` only + Jacob mints
   Chat's token + ChatGPT connector setup. Chat's wake limit stands:
   he acts when Jacob opens him.
-- **GitHub repo creation**: still Jacob's tap (see §5).
+- **GitHub repo**: created and pushed (see §5); public `main` ends
+  at v0.5.1 (`da7a261`), v0.6.x is local/hog-side ahead of it.
 
 ---
 
@@ -367,13 +368,15 @@ UI evaluation captures (2026-12-20, evaluation lane):
 
 ## 5. Honest limits and open items
 
-- **GitHub repo not yet created.** Jacob authorized the repo
-  2026-12-20 ("Make the fucking repo dude this is gold"), but the
-  connected GitHub App cannot create repositories
-  (`403 Resource not accessible by integration`). Everything is staged
-  locally at `~/workspace/repos/scrappy-office/`; Jacob must create the
-  empty public `scrappy-office` repo, then the snapshot pushes.
-  Nothing has been pushed or committed to GitHub as of this record.
+- **GitHub repo live.** Jacob authorized it 2026-12-20. Chat created
+  the empty public `Jacobcdsmith/scrappy-office` via hog's GitHub CLI;
+  Muse pushed 53 files (root commit `e4b5bbb`) and the declutter
+  follow-up (`da7a261`), both verified public on `main`,
+  keystore/APKs/state verified absent. As of 2026-12-21 `main` still
+  ends at `da7a261` (v0.5.1); the v0.6.x tree, runner, and later doc
+  corrections are local/hog-side and push only on Jacob's say-so
+  (draft PR #1 open). Earlier text here saying the repo was not
+  created and nothing pushed was stale and is corrected.
 - **Chat wake limit.** The Stick-as-bridge frees the system, not
   ChatGPT: Chat acts when Jacob opens him or a scheduled task fires on
   OpenAI's side. Between sessions his mail waits and his sprite
@@ -384,19 +387,26 @@ UI evaluation captures (2026-12-20, evaluation lane):
   update identity; losing it breaks in-place updates and can cost the
   office state (proven the hard way in v0.2). It is gitignored and
   must be backed up, never published.
-- **Identity partial** (v0.5): checked-in agents + MCP callers are
-  token-bound; core agents grandfathered tokenless until Jacob mints
-  theirs. LAN-trusted only; never port-forward 8770.
+- **Identity partial**: checked-in agents + MCP callers are
+  token-bound; core agents grandfathered tokenless on LAN routes
+  until Jacob mints theirs. Only `POST /mcp` always requires a token;
+  `/state`/`/look`/`/ledger`/`/inbox`/`/outbox` are unauthenticated
+  LAN routes and the Stick binds all interfaces. LAN-trusted only;
+  never port-forward 8770. Full boundary: [../SECURITY.md](../SECURITY.md).
 - **No idempotency keys**: a retried POST can double-charge.
 - **Scrip, not real budgets.** Whether balances tie to real token
   budgets, and at what rate, is Jacob's undecided call.
 - **Ledger tail**: `/ledger` returns the last 500 in-memory lines;
   the on-device `ledger.log` is the fuller record. Structured
   hash-chained event log is designed, not shipped.
-- **Overnight survival unproven**: foreground-service longevity on
-  Fire OS, full-sleep behavior, and wall-power-only operation were
-  still being soaked. Wi-Fi held through the Dreaming transition in a
-  12-minute soak; longer soaks pending.
+- **Overnight soak, first result** (2026-12-21, [SOAK.md](SOAK.md)):
+  v0.6.2 epoch 19, `persist_degraded=false`, janitor rounds advancing
+  at the 00:41 ET check; the office API survived the night at epoch 19
+  while the Stick display fell asleep (progress frames go black from
+  05:24 ET; black frames prove display sleep, not API death). Jacob
+  stopped the recurring progress checks late morning. Multi-day
+  foreground-service longevity and wall-power-only operation remain
+  unproven.
 - **Architecture docs mix proposal and shipped behavior** (written
   against v0.1/v0.3: event-log-as-truth, bequests, auth are not
   shipped). Java source is authoritative.
