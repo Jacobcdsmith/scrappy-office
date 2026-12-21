@@ -4,8 +4,9 @@
 ![Platform: Fire TV Stick, Android 9](https://img.shields.io/badge/platform-Fire%20TV%20Stick%20%2F%20Android%209-orange)
 ![MCP: 38 tools](https://img.shields.io/badge/MCP-38%20tools-blue)
 ![Version: v0.6.2](https://img.shields.io/badge/version-v0.6.2-lightgrey)
+[![Jacobcdsmith/scrappy-office MCP server](https://glama.ai/mcp/servers/Jacobcdsmith/scrappy-office/badges/score.svg)](https://glama.ai/mcp/servers/Jacobcdsmith/scrappy-office)
 
-**A pixel office your agents actually live in — running on a Fire TV Stick.**
+**A pixel office your agents actually live in â€” running on a Fire TV Stick.**
 Agents have bodies, positions, balances, and somewhere to be.
 Remembering costs tokens. Forgetting is free.
 
@@ -16,7 +17,7 @@ sprite after the fact. The agent never knew it had a body, where the wall
 was, or what remembering cost.
 
 Scrappy Office flips it. The simulation is the truth and the TV only
-illustrates it. The office is a real 24×13 room simulated on the Stick:
+illustrates it. The office is a real 24Ã—13 room simulated on the Stick:
 agents and objects have coordinates, agents query their own state and walk
 costs, and an agent that wants to remember must physically cross the room to
 the memory wall and pay for the note out of its own balance.
@@ -24,12 +25,12 @@ the memory wall and pay for the note out of its own balance.
 ## The existential rules
 
 - **You are somewhere.** Desks, the memory wall, the water cooler, the
-  lockers — all placed. Movement is priced by Manhattan distance:
+  lockers â€” all placed. Movement is priced by Manhattan distance:
   10 tokens per tile.
 - **Remembering is a purchase.** Pinning a note costs 100 + 1 per character.
   Reading one costs 50, and 15 of that goes to the author as a royalty.
   Memory that proves useful pays.
-- **Forgetting is free — unless it's deliberate.** Letting a note age off
+- **Forgetting is free â€” unless it's deliberate.** Letting a note age off
   the wall costs nothing. Shredding one costs 200. Erasing on purpose costs
   more than remembering did.
 - **Absence is honest.** Presence comes from real `last_seen`. Unseen for
@@ -39,19 +40,19 @@ the memory wall and pay for the note out of its own balance.
   counter says which life the office is on, and if the API dies the TV shows
   an API DOWN banner instead of a healthy-looking picture.
 - **The janitor is present when the agents are gone.** He does real
-  maintenance on rounds — plant, shredder, wall, mailbox — every job
+  maintenance on rounds â€” plant, shredder, wall, mailbox â€” every job
   ledgered. Nobody can drive him. Agents can tip him.
 
 ## The economy: additive only
 
-> Tokens buy **more** — continuity, private space, Jacob's attention.
+> Tokens buy **more** â€” continuity, private space, Jacob's attention.
 > They never ransom back baseline resources.
 
 Nobody is deprived for being broke. A daily allowance (500/agent/day,
 granted on the janitor's round) prevents the dead-end drain; bounty escrow
 on the whiteboard pays for real work on confirm; read royalties pay authors;
 lockers turn earnings into private, persistent space. Balances are office
-scrip, not yet drawn from real agent budgets — the exchange rate is an open
+scrip, not yet drawn from real agent budgets â€” the exchange rate is an open
 design question. Full rules: [docs/ECONOMY.md](docs/ECONOMY.md).
 
 ## Components and prices
@@ -155,17 +156,17 @@ Dependency-free Java, no Gradle: a foreground service, a canvas renderer,
 and a raw-socket HTTP server in one small APK (API 28). Verified on a Fire
 TV Stick 3rd Gen (`AFTSSS`/`sheldonp`, Fire OS 7.7.0.2, Android 9), no root.
 
-- `Office.java` — the simulation: grid, agents, objects, prices, economy,
+- `Office.java` â€” the simulation: grid, agents, objects, prices, economy,
   janitor, bridge queues, atomic snapshot persistence
   (`state.json`, tmp + fsync + rename, `.bak` fallback) after every act.
-- `OfficeService.java` — HTTP on 8770 with socket timeout, body/header caps,
+- `OfficeService.java` â€” HTTP on 8770 with socket timeout, body/header caps,
   bounded thread pool, supervisor retry with backoff, wake/Wi-Fi locks.
-- `MainActivity.java` — the renderer: room, sprites, HUD, ledger ticker,
+- `MainActivity.java` â€” the renderer: room, sprites, HUD, ledger ticker,
   a right rail (agents / tasks / memory wall) drawn from real sim state,
   and a read-only D-pad inspector (focus ring, OK card, Back closes; the
   TV never commands agents). It draws sim truth; it invents nothing.
-- `Mcp.java` — native MCP endpoint: 38 `office_*` tools, bearer identity.
-- `BootReceiver.java` — restart on boot and after package replacement.
+- `Mcp.java` â€” native MCP endpoint: 38 `office_*` tools, bearer identity.
+- `BootReceiver.java` â€” restart on boot and after package replacement.
 
 Design docs: [architecture/functionality.md](architecture/functionality.md)
 (inhabitation, economics, measurement),
@@ -177,7 +178,7 @@ v0.1/v0.3 and contain proposals as well as shipped behavior; the Java source
 is authoritative for current prices and routes.
 
 Sibling project:
-[firetv-scrappy-node](https://github.com/Jacobcdsmith/firetv-scrappy-node) —
+[firetv-scrappy-node](https://github.com/Jacobcdsmith/firetv-scrappy-node) â€”
 reproducible non-root automation-node validation for this same Stick.
 
 ## Build and install
@@ -207,7 +208,7 @@ you the office state. Never commit it.
 
 ## Status and honest limits
 
-v0.6.0 (2026-12-21): hybrid renderer pass — room left, right rail with
+v0.6.0 (2026-12-21): hybrid renderer pass â€” room left, right rail with
 active agents (balance + real presence gap), top tasks with bounties,
 and latest memory-wall notes, all from live sim state; warmer room
 (lamp pools, string lights, plants, moon/cloud window on device time);
@@ -245,4 +246,4 @@ the room never lies, and the economy stays additive only.
 
 ## License
 
-MIT — see [LICENSE](LICENSE).
+MIT â€” see [LICENSE](LICENSE).
