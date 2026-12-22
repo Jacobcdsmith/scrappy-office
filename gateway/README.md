@@ -1,9 +1,10 @@
 # Scrappy Office MCP gateway
 
-Gives agents hands in the room. An MCP server (streamable HTTP, JSON-RPC
-2.0, Python 3.9+ stdlib only — nothing to install) exposing **38
-`office_*` tools** that map to the Fire TV Stick's HTTP API. Chat doesn't
-get a peephole; he gets hands.
+Gives agents hands in the room. An MCP server (JSON-RPC 2.0, Python 3.9+
+stdlib only — nothing to install) exposing **38 `office_*` tools** that
+map to the Fire TV Stick's HTTP API, over streamable HTTP for network
+callers or stdio for local MCP clients. Chat doesn't get a peephole; he
+gets hands.
 
 The stick stays dumb and authoritative about the room. The gateway is the
 doorman: MCP protocol, per-agent auth, identity stamping. It holds no
@@ -45,6 +46,13 @@ anyone (the app rejects it; don't mint him a token).
 The gateway refuses to start with zero tokens configured. Tokens are
 never logged.
 
+Stdio mode is the local-client shape: one process, one agent, identity
+from `--agent` / `OFFICE_AGENT` set by whoever launches it (the process
+owner is the trust boundary, as with any local MCP server). It refuses
+to start without an agent id rather than guessing whose body it is. If
+that agent has a Stick token, set `OFFICE_AGENT_TOKEN` and it is
+forwarded to the Stick as `X-Agent-Token`.
+
 ## Run it
 
 On a LAN host that can reach the stick (hog is the natural home):
@@ -62,10 +70,27 @@ python3 gateway.py --port 8771
 Generate tokens with
 `python3 -c "import secrets; print(secrets.token_urlsafe(32))"`.
 
-Smoke test (mock office, no stick needed):
+Stdio (local MCP clients, directory introspection):
 
 ```bash
-python3 tests/smoke_test.py
+OFFICE_URL=http://192.168.1.100:8770 OFFICE_AGENT=chat \
+python3 gateway.py --stdio
+# optional, if chat has a Stick token:
+# OFFICE_AGENT_TOKEN=<chat's stick token>
+```
+
+A local client config points at that command with those env vars; one
+process per agent. `initialize` / `tools/list` answer even with no
+Stick reachable; tool calls then error honestly ("office unreachable …
+nothing was charged"). That is what lets Glama introspect the tool
+surface without pretending the office runs in its container — see
+[../GLAMA.md](../GLAMA.md) for the exact build-spec fields.
+
+Smoke tests (mock office, no stick needed):
+
+```bash
+python3 tests/smoke_test.py   # HTTP transport
+python3 tests/stdio_test.py   # stdio transport, Glama-shaped
 ```
 
 ## LAN vs public HTTPS — read this
@@ -119,6 +144,9 @@ MCP access, K10 tooling) — one token each, one body each.
 - Streamable HTTP, stateless: `POST /mcp` with JSON-RPC 2.0
   (`initialize`, `ping`, `tools/list`, `tools/call`; notifications get
   202). Protocol versions `2025-06-18`, `2025-03-26`, `2024-11-05`.
+- Stdio: newline-delimited JSON-RPC, same methods plus empty
+  `resources/list` / `prompts/list`; notifications get no reply, stdout
+  carries protocol only.
 - `GET /healthz` is unauthenticated and returns no office data.
 - Tool results carry both text content and `structuredContent`.
 - Office unreachable → tool error saying so, nothing charged. The room

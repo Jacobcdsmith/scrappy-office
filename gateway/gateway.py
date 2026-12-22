@@ -1,27 +1,41 @@
 #!/usr/bin/env python3
 """Scrappy Office MCP gateway.
 
-Dependency-light (Python 3.9+ stdlib only) MCP server over streamable HTTP
-(JSON-RPC 2.0) that gives agents hands in the room: 38 office_* tools
-mapping to the Fire TV Stick's HTTP API (default http://192.168.1.100:8770).
+Dependency-light (Python 3.9+ stdlib only) MCP server that gives agents
+hands in the room: 38 office_* tools mapping to the Fire TV Stick's HTTP
+API (default http://192.168.1.100:8770). Two transports, same tools:
+streamable HTTP (JSON-RPC 2.0) for network callers, and stdio
+(newline-delimited JSON-RPC) for local MCP clients and directory
+introspection (e.g. Glama). The office itself still lives on the Stick;
+this process is only the LAN-side door, and tool calls fail honestly
+when no Stick is reachable at OFFICE_URL.
 
 Identity model (the whole point):
-  Each agent holds its own bearer token. The gateway maps token -> agent id
-  and stamps that id onto every stick call. Tool arguments NEVER carry an
-  agent id, so no caller can spend another agent's tokens, open another
-  agent's locker, or act in another agent's name. Only the stick's
-  POST /mcp always requires a token; its LAN routes are unauthenticated
-  or grandfathered, so 8770 must stay LAN-only (see ../SECURITY.md).
-  This gateway is the legacy door; runner/mcp_proxy.py is the public
-  OAuth face. Binds loopback unless --host widens it.
+  HTTP mode: each agent holds its own bearer token. The gateway maps
+  token -> agent id and stamps that id onto every stick call.
+  Stdio mode: the process owner is the trust boundary (the usual local
+  MCP model); the agent id comes from --agent / OFFICE_AGENT, set by
+  whoever launches the process. If the agent has a Stick token, pass it
+  as OFFICE_AGENT_TOKEN and it is forwarded as X-Agent-Token.
+  Either way, tool arguments NEVER carry an agent id, so no caller can
+  spend another agent's tokens, open another agent's locker, or act in
+  another agent's name. Only the stick's POST /mcp always requires a
+  token; its LAN routes are unauthenticated or grandfathered, so 8770
+  must stay LAN-only (see ../SECURITY.md). This gateway is the legacy
+  door; runner/mcp_proxy.py is the public OAuth face. HTTP mode binds
+  loopback unless --host widens it.
 
-Run:
+Run (HTTP):
   OFFICE_URL=http://192.168.1.100:8770 \
   OFFICE_TOKENS_JSON='{"<token>":"chat"}' \
   python3 gateway.py --port 8771
 
 or copy config.example.json to config.json (gitignored), fill in tokens,
 and run:  python3 gateway.py --config config.json
+
+Run (stdio, one agent per process):
+  OFFICE_URL=http://192.168.1.100:8770 OFFICE_AGENT=chat \
+  python3 gateway.py --stdio
 
 MCP endpoint: POST /mcp   (Authorization: Bearer <token>)
 Health:       GET  /healthz  (unauthenticated, no office data)
@@ -257,17 +271,23 @@ class OfficeError(Exception):
 class OfficeClient:
     """Thin client for the stick HTTP API. Identity is stamped here."""
 
-    def __init__(self, base_url, timeout=10):
+    def __init__(self, base_url, timeout=10, agent_token=None):
         self.base = base_url.rstrip("/")
         self.timeout = timeout
+        # The agent's own Stick token, when the operator supplies one
+        # (stdio mode: OFFICE_AGENT_TOKEN). Forwarded as X-Agent-Token so
+        # token-enforced agents keep working; never logged.
+        self.agent_token = agent_token or None
 
     def _call(self, method, path, body=None):
         url = self.base + path
         data = json.dumps(body).encode() if body is not None else None
+        headers = {"Content-Type": "application/json",
+                   "User-Agent": SERVER_NAME + "/" + SERVER_VERSION}
+        if self.agent_token:
+            headers["X-Agent-Token"] = self.agent_token
         req = urllib.request.Request(
-            url, data=data, method=method,
-            headers={"Content-Type": "application/json",
-                     "User-Agent": SERVER_NAME + "/" + SERVER_VERSION})
+            url, data=data, method=method, headers=headers)
         try:
             with urllib.request.urlopen(req, timeout=self.timeout) as resp:
                 raw = resp.read().decode("utf-8", "replace")
@@ -315,7 +335,9 @@ def run_tool(client, agent, name, args):
     args = args or {}
     if "agent" in args:
         raise OfficeError(
-            "agent identity comes from your bearer token, not arguments")
+            "agent identity comes from your configured agent "
+            "(bearer token in HTTP mode, OFFICE_AGENT in stdio mode), "
+            "not arguments")
     a = args.get
     if name == "office_look" or name == "office_arrive":
         return client.look(agent)
@@ -419,13 +441,13 @@ def run_tool(client, agent, name, args):
 
 
 # --------------------------------------------------------------------------
-# MCP over streamable HTTP (JSON-RPC 2.0, stateless responses)
+# MCP (JSON-RPC 2.0) over streamable HTTP and stdio; one handler for both
 # --------------------------------------------------------------------------
 
 class Gateway:
-    def __init__(self, office_url, tokens):
-        self.client = OfficeClient(office_url)
-        self.tokens = dict(tokens)  # bearer token -> agent id
+    def __init__(self, office_url, tokens, agent_token=None):
+        self.client = OfficeClient(office_url, agent_token=agent_token)
+        self.tokens = dict(tokens)  # bearer token -> agent id (HTTP mode)
 
     def agent_for(self, auth_header):
         if not auth_header or not auth_header.startswith("Bearer "):
@@ -455,7 +477,9 @@ class Gateway:
                 else SUPPORTED_PROTOCOLS[0]
             return ok({
                 "protocolVersion": version,
-                "capabilities": {"tools": {"listChanged": False}},
+                "capabilities": {"tools": {"listChanged": False},
+                                 "resources": {"listChanged": False},
+                                 "prompts": {"listChanged": False}},
                 "serverInfo": {"name": SERVER_NAME,
                                "version": SERVER_VERSION},
                 "instructions": (
@@ -473,6 +497,10 @@ class Gateway:
             return ok({"tools": [
                 {"name": n, "description": d, "inputSchema": s}
                 for n, d, s in TOOLS]})
+        if method == "resources/list":
+            return ok({"resources": []})
+        if method == "prompts/list":
+            return ok({"prompts": []})
         if method == "tools/call":
             name = params.get("name", "")
             args = params.get("arguments") or {}
@@ -554,6 +582,58 @@ def make_handler(gateway):
     return Handler
 
 
+def serve_stdio(gateway, agent, stdin=None, stdout=None):
+    """Newline-delimited JSON-RPC on stdin/stdout, as one fixed agent.
+
+    This is the transport local MCP clients (and Glama's introspection)
+    speak: initialize / tools/list answer without a Stick; tools/call
+    forwards to OFFICE_URL and errors honestly when the room is dark.
+    Stdout carries protocol only; diagnostics go to stderr.
+    """
+    stdin = stdin if stdin is not None else sys.stdin.buffer
+    stdout = stdout if stdout is not None else sys.stdout.buffer
+    sys.stderr.write(
+        "%s %s stdio as agent %s -> office %s\n"
+        % (SERVER_NAME, SERVER_VERSION, agent, gateway.client.base))
+    for raw in stdin:
+        line = raw.strip()
+        if not line:
+            continue
+        if len(line) > MAX_BODY:
+            resp = {"jsonrpc": "2.0", "id": None, "error": {
+                "code": -32600, "message": "request too large"}}
+            stdout.write(json.dumps(resp).encode() + b"\n")
+            stdout.flush()
+            continue
+        try:
+            msg = json.loads(line.decode("utf-8"))
+        except (ValueError, UnicodeDecodeError):
+            resp = {"jsonrpc": "2.0", "id": None, "error": {
+                "code": -32700, "message": "parse error"}}
+            stdout.write(json.dumps(resp).encode() + b"\n")
+            stdout.flush()
+            continue
+        if isinstance(msg, list):
+            out = [r for r in (gateway.handle_rpc(agent, m)
+                               for m in msg if isinstance(m, dict))
+                   if r is not None]
+            if out:
+                stdout.write(json.dumps(out).encode() + b"\n")
+                stdout.flush()
+            continue
+        if not isinstance(msg, dict):
+            resp = {"jsonrpc": "2.0", "id": None, "error": {
+                "code": -32600, "message": "invalid request"}}
+            stdout.write(json.dumps(resp).encode() + b"\n")
+            stdout.flush()
+            continue
+        resp = gateway.handle_rpc(agent, msg)
+        if resp is not None:  # notifications get no reply
+            stdout.write(json.dumps(resp).encode() + b"\n")
+            stdout.flush()
+    return 0
+
+
 def load_config(path):
     cfg = {}
     if path:
@@ -581,11 +661,31 @@ def main(argv=None):
     ap.add_argument("--config", default=None,
                     help="path to config.json (see config.example.json)")
     ap.add_argument("--office-url", default=None)
+    ap.add_argument("--stdio", action="store_true",
+                    help="serve MCP over stdin/stdout as one agent "
+                         "(--agent or OFFICE_AGENT) instead of HTTP")
+    ap.add_argument("--agent", default=None,
+                    help="stdio mode: agent id this process acts as "
+                         "(or set OFFICE_AGENT)")
     args = ap.parse_args(argv)
 
     office_url, tokens = load_config(args.config)
     if args.office_url:
         office_url = args.office_url
+    if args.stdio:
+        agent = args.agent or os.environ.get("OFFICE_AGENT")
+        if not agent:
+            sys.stderr.write(
+                "Stdio mode needs an agent id: pass --agent <id> or set "
+                "OFFICE_AGENT. Refusing to guess whose body this is.\n")
+            return 2
+        gateway = Gateway(
+            office_url, {},
+            agent_token=os.environ.get("OFFICE_AGENT_TOKEN"))
+        try:
+            return serve_stdio(gateway, agent)
+        except KeyboardInterrupt:
+            return 0
     if not tokens:
         sys.stderr.write(
             "No agent tokens configured. Set OFFICE_TOKENS_JSON or pass "

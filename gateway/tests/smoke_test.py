@@ -81,6 +81,12 @@ def main():
     check("notification -> 202", code == 202, code)
     code, resp = rpc(port, "ping")
     check("ping", code == 200 and resp["result"] == {}, resp)
+    code, resp = rpc(port, "resources/list")
+    check("resources/list empty", code == 200
+          and resp["result"] == {"resources": []}, resp)
+    code, resp = rpc(port, "prompts/list")
+    check("prompts/list empty", code == 200
+          and resp["result"] == {"prompts": []}, resp)
 
     # auth
     code, _ = rpc(port, "tools/list", token=None)
@@ -111,7 +117,8 @@ def main():
           data)
     err, text, _ = call(port, "office_move",
                         {"target": "desk", "agent": "muse"})
-    check("agent spoof in args rejected", err and "bearer token" in text,
+    check("agent spoof in args rejected",
+          err and "configured agent" in text,
           text)
 
     # priced plumbing: walk to wall, pin, read, status

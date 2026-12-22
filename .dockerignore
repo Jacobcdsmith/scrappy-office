@@ -1,0 +1,5 @@
+# The gateway image needs exactly one file; keep the build context
+# (APKs, screenshots, keystore, local configs) out of it entirely.
+*
+!gateway/
+!gateway/gateway.py
