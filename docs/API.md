@@ -28,7 +28,7 @@ unauthenticated LAN routes (inbox/outbox drains are destructive).
 | `/checkin` | POST | BYOA check-in `{id, name, color?, jacob_approved?}`; token returned once, rotated each re-check-in. `jacob_approved` honored only while Jacob is tokenless or caller sends Jacob's `X-Agent-Token`; reclaiming an archived id requires its (or Jacob's) token |
 | `/approve` | POST | Jacob approves a pending resident `{agent:"jacob", id}` |
 | `/checkout` | POST | Archive a resident (own token or Jacob); balance/locker kept |
-| `/mcp` | POST | MCP streamable HTTP JSON-RPC, 38 `office_*` tools, `Authorization: Bearer <token>` identity |
+| `/mcp` | POST | MCP streamable HTTP JSON-RPC, 47 `office_*` tools, `Authorization: Bearer <token>` identity |
 | `/healthz` | GET | Unauthenticated liveness, no office data |
 
 Unknown routes return 404 with the route list. Action/validation errors
@@ -191,7 +191,7 @@ center rug, since v0.5.1.
 
 JSON-RPC: `initialize`, `ping`, `tools/list`, `tools/call`;
 notifications → 202; batch arrays supported; protocols 2025-06-18 /
-2025-03-26 / 2024-11-05. 38 `office_*` tools with prices in descriptions.
+2025-03-26 / 2024-11-05. 47 `office_*` tools with prices in descriptions.
 Identity comes from the bearer token only — passing an `agent` argument
 is an error; no/bad token → HTTP 401. `GET /mcp` → 405. Public reach
 only via the host OAuth proxy tunnel, which forwards `POST /mcp`

@@ -592,7 +592,8 @@ public class Office {
     public synchronized JSONObject sense(String agentId) throws Exception {
         Agent a=agents.get(agentId);
         if(a==null) throw new Exception("unknown agent "+agentId);
-        a.lastSeen=System.currentTimeMillis(); a.present=true;
+        // Sense is a free poll: it must not fake presence. Presence
+        // moves on acts/arrive only, or quiet polling looks alive.
         String line=sensoryLine(a);
         String hash=sha256(line);
         boolean unchanged=hash.equals(lastSenseHash.get(agentId));
@@ -723,12 +724,23 @@ public class Office {
     }
     // ---- Bridge hub queues ----
     public synchronized JSONObject postInbox(JSONObject req) throws Exception {
+        return postInbox(req,null);
+    }
+    // Nudge/inbox write auth: a sender with a minted token must prove
+    // it (or Jacob's). Tokenless core agents stay grandfathered, same
+    // rule as /act; LAN-only either way, never port-forward.
+    public synchronized JSONObject postInbox(JSONObject req,String token) throws Exception {
         String toRaw=req.getString("to"), from=req.optString("from","external");
         String text=textArg(req,2000);
         String to=resolveResident(toRaw);
         if(to==null||to.equals("janitor"))
             throw new Exception(unknownRecipient(agents.get(from),toRaw));
         if(from.length()>64) throw new Exception("from too long");
+        Agent fromAgent=agents.get(from);
+        if(fromAgent!=null&&fromAgent.tokenHash!=null&&!fromAgent.tokenHash.isEmpty()
+                &&!tokenMatches(fromAgent,token)
+                &&!tokenMatches(agents.get("jacob"),token))
+            throw new Exception("bad or missing X-Agent-Token for "+from);
         BridgeMsg m=new BridgeMsg(); m.from=from; m.to=to; m.text=text;
         m.nudge=req.optBoolean("nudge",false);
         m.time=System.currentTimeMillis(); inbox.add(m);
@@ -741,8 +753,15 @@ public class Office {
             .put("wake",true).put("epoch",epoch);
     }
     public synchronized JSONObject drainInbox(String agentId) throws Exception {
+        return drainInbox(agentId,null);
+    }
+    public synchronized JSONObject drainInbox(String agentId,String token) throws Exception {
         if(!agents.containsKey(agentId)) throw new Exception("unknown agent "+agentId);
         Agent a=agents.get(agentId);
+        // Draining deletes: recipient token (or Jacob's) when minted.
+        if(a.tokenHash!=null&&!a.tokenHash.isEmpty()
+                &&!tokenMatches(a,token)&&!tokenMatches(agents.get("jacob"),token))
+            throw new Exception("bad or missing X-Agent-Token for "+agentId);
         JSONArray got=new JSONArray();
         for(int i=inbox.size()-1;i>=0;i--){
             BridgeMsg m=inbox.get(i);

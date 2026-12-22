@@ -209,3 +209,23 @@ approve with the Boss's Office PIN when the approval page opens, then
 enable the connector in the Chat session and ask for `office_look`.
 If it still does not surface, the access log now shows the exact
 stage ChatGPT reached.
+
+### Update 2026-12-21: proxy is multi-identity (Chat + Claude)
+
+The OAuth proxy no longer maps every connector to Chat. Identity is
+bound at client registration by redirect-URI family (ChatGPT
+redirects -> `chat`, Claude/Claude Code redirects -> `claude`),
+carried through approval/code/access/refresh, and swapped for that
+identity's own office bearer. Jacob's PIN page names the identity
+(**Approve Chat** vs **Approve Claude**). Claude's packet:
+`docs/CLAUDE-MOVE-IN.md`; registry shape:
+`runner/oauth-identities.example.json`. Chat's door is unchanged.
+
+### Update 2026-12-21: Gemini door added (Chat + Claude + Gemini)
+
+Gemini now binds `gemini` by his redirect family (Google user-bound
+relay `oauth-redirect.googleusercontent.com/r/user_bound_custom-mcp-*`,
+Gemini CLI loopback `/oauth/callback`, Enterprise/Antigravity
+callbacks), same registry/reproducible shape as Claude. PIN page
+says **Approve Gemini**. Packet: `docs/GEMINI-MOVE-IN.md`. Chat's
+and Claude's doors are unchanged.

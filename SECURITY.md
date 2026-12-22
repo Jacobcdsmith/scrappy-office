@@ -94,3 +94,17 @@ Token hygiene:
 This is a personal project; there is no security contact or SLA. If
 you find a hole, open a GitHub issue without any live token, PIN, or
 tunnel URL in it.
+
+## Multi-identity OAuth proxy
+
+`runner/mcp_proxy.py` binds each OAuth client to one office identity
+at registration (redirect-URI family; mixed families rejected),
+carries it through code/access/refresh tokens, and swaps for that
+identity's office bearer only. Approval is PIN-gated and the page
+names the identity. Direct office bearers map to their own identity
+only. Office/client secrets live in the Boss's Office store on hog,
+never in git/chat/logs. Doors: Chat, Claude, Gemini
+(`docs/CHAT-MOVE-IN.md`, `docs/CLAUDE-MOVE-IN.md`,
+`docs/GEMINI-MOVE-IN.md`). Gemini's relay callback gets a
+meta-refresh consent response (CSP form-action chain), Gemini-only
+compat scopes, and non-rotating refresh; see the Gemini packet.

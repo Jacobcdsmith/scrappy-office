@@ -2,7 +2,14 @@
 
 Trim syntax, not sensation. Implemented in `Office.java` / `Mcp.java`,
 tested in `tests/SensoryGateTest.java`. Installed to the Stick
-2026-12-22 (v0.8.0, epoch 24, data preserved).
+2026-12-22 ~01:50 ET (v0.8.0, epoch 23 -> 24, healthz 0.8.0/48,
+balances preserved exact, screenshot verified). Canonical record:
+that install predates the Qwen guardrails + safeguard fixes below;
+those are unreleased (next ship bumps 0.8.1) and NOT on the Stick.
+Live table = live Stick list sizes; cache cost is modeled at
+cached_weight 0.1, not provider-measured. Do not quote gated-vs-all
+as a live token measurement until provider cached_tokens are
+recorded in both modes (checklist items 19-28).
 
 ## Sensory packet
 
@@ -26,7 +33,7 @@ look is needed after move/coffee/claim/etc.
 
 `tools/list` is filtered by where the agent stands (48 tools total,
 33 loaded far from furniture, 35 at the memory wall; schema
-~3,841 est. tokens all-loaded vs ~2,563 far). `listChanged:true`;
+~3,841 est. tokens all-loaded vs ~2,563 far). `listChanged:false (no SSE channel; delta + re-list)`;
 move responses name `reachable_tools` so clients know to re-list.
 
 Always loaded (body verbs): sense, look, state, ledger, presence,

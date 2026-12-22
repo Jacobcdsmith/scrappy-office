@@ -60,11 +60,16 @@ PROVIDERS = {
     "groq": ("Groq", "https://api.groq.com/openai/v1", "GROQ_API_KEY"),
     "together": ("Together", "https://api.together.xyz/v1",
                  "TOGETHER_API_KEY"),
+    "anthropic": ("Anthropic (OpenAI-compat)",
+                  "https://api.anthropic.com/v1", "ANTHROPIC_API_KEY"),
+    "google": ("Google Gemini (OpenAI-compat)",
+               "https://generativelanguage.googleapis.com/v1beta/openai",
+               "GEMINI_API_KEY"),
     "lmstudio": ("LM Studio (local)", "http://127.0.0.1:1234/v1", ""),
     "ollama": ("Ollama (local)", "http://127.0.0.1:11434/v1", ""),
     "custom": ("Custom base_url", "", ""),
 }
-CORE_IDS = {"muse", "chat", "gemini", "k10"}
+CORE_IDS = {"muse", "chat", "claude", "gemini", "k10"}
 
 
 # ---------------------------------------------------------------- store
@@ -94,6 +99,7 @@ def load_config(path=None):
                                    "residents": []})
     cfg.setdefault("office_url", DEFAULT_OFFICE)
     cfg.setdefault("residents", [])
+    cfg.setdefault("token_envs", {})
     return cfg
 
 
@@ -109,6 +115,16 @@ def save_secret(resident_id, field, value, path=None):
     data = load_secrets(path)
     data.setdefault(resident_id, {})[field] = value
     _write_private(path or SECRETS, data)
+
+
+def delete_secrets(resident_id, path=None):
+    """Remove every stored secret for one agent. Returns fields removed.
+    Env vars are the owner's to remove; this only clears our store."""
+    data = load_secrets(path)
+    removed = sorted(data.pop(resident_id, {}).keys())
+    if removed:
+        _write_private(path or SECRETS, data)
+    return removed
 
 
 def secret_status(resident_id, field, env_name="", path=None):
@@ -257,6 +273,314 @@ class Boss:
         save_secret(rid, field, value, self.secrets_path)
         return None
 
+    # approvals + bearer tokens
+    @staticmethod
+    def _agent_id(value):
+        rid = re.sub(r"[^a-z0-9_-]", "", (value or "").lower())[:24]
+        return rid if len(rid) >= 2 else ""
+
+    def pending_approvals(self, state=None):
+        st = state if state is not None else self.state()
+        if not isinstance(st, dict) or "agents" not in st:
+            return {"guests": [], "tools": [], "tasks": [],
+                    "error": (st or {}).get("error", "office unreachable")}
+        return {
+            "guests": [a for a in st.get("agents", [])
+                       if a.get("pending") and not a.get("archived")],
+            "tools": [t for t in st.get("tools", [])
+                      if t.get("status") == "pending"],
+            "tasks": [t for t in st.get("tasks", [])
+                      if t.get("status") == "awaiting_confirm"],
+            "error": "",
+        }
+
+    def token_env_for(self, rid, cfg=None):
+        cfg = cfg or self.cfg()
+        resident = next((r for r in cfg["residents"] if r["id"] == rid), {})
+        return (resident.get("office_token_env")
+                or cfg.get("token_envs", {}).get(rid)
+                or "OFFICE_TOKEN_" + rid.upper().replace("-", "_"))
+
+    def token_inventory(self, state=None):
+        cfg = self.cfg()
+        st = state if state is not None else self.state()
+        agents = {a.get("id"): a for a in st.get("agents", [])
+                  if isinstance(st, dict) and a.get("id")}
+        ids = []
+        for rid in [r["id"] for r in cfg["residents"]] + list(agents):
+            if rid and rid != "janitor" and rid not in ids:
+                ids.append(rid)
+        rows = []
+        for rid in ids:
+            a = agents.get(rid, {})
+            resident = next((r for r in cfg["residents"]
+                             if r["id"] == rid), {})
+            env = self.token_env_for(rid, cfg)
+            is_set, last4, source = secret_status(
+                rid, "office_token", env, self.secrets_path)
+            rows.append({
+                "id": rid,
+                "name": a.get("name") or resident.get("name") or rid.title(),
+                "env": env, "set": is_set, "last4": last4,
+                "source": source, "pending": bool(a.get("pending")),
+                "guest": bool(a.get("guest")), "core": bool(a.get("core")),
+                "present": bool(a.get("present")),
+                "archived": bool(a.get("archived")),
+                "in_office": rid in agents,
+                "is_resident": bool(resident),
+            })
+        return rows
+
+    def configure_token_env(self, rid, env_name):
+        rid = self._agent_id(rid)
+        env_name = (env_name or "").strip().upper()
+        if not rid:
+            return "agent id required (2-24 chars, a-z 0-9 _ -)"
+        if not re.fullmatch(r"[A-Z][A-Z0-9_]{2,63}", env_name):
+            return "env var must look like OFFICE_TOKEN_CLAUDE"
+        cfg = self.cfg()
+        cfg.setdefault("token_envs", {})[rid] = env_name
+        for r in cfg["residents"]:
+            if r["id"] == rid:
+                r["office_token_env"] = env_name
+        save_config(cfg, self.config_path)
+        return None
+
+    def generate_token(self, target, reveal_once=False):
+        """Rotate a bearer token, store it, optionally return it once.
+
+        The returned token is only for the immediate PIN-gated response;
+        callers must never put it in a redirect, flash, log, or page that
+        can be reloaded from stored state.
+        """
+        rid = self._agent_id(target)
+        if not rid or rid == "janitor":
+            return 400, {"error": "valid agent id required"}, None
+        status, resp = self.act({"action": "mint_token", "target": rid})
+        resp = dict(resp) if isinstance(resp, dict) else {"error": resp}
+        token = resp.pop("token", "")
+        if status == 200 and token:
+            save_secret(rid, "office_token", token, self.secrets_path)
+            resp["stored"] = ("bearer token generated for %s and stored "
+                              "in the boss's office store" % rid)
+            return status, resp, token if reveal_once else None
+        return status, resp, None
+
+    def checkin_seat(self, form, reveal_once=False):
+        rid = self._agent_id(form.get("id", ""))
+        if not rid or rid in ("jacob", "janitor"):
+            return 400, {"error": "valid new agent id required"}, None
+        body = {"id": rid,
+                "name": (form.get("name", "").strip() or rid.title())[:32]}
+        color = form.get("color", "").strip()
+        if color:
+            body["color"] = color
+        if form.get("approve_now") == "on":
+            body["jacob_approved"] = True
+        status, resp = self.transport(
+            "POST", self.office_url() + "/checkin", body,
+            headers=self.jacob_headers())
+        resp = dict(resp) if isinstance(resp, dict) else {"error": resp}
+        token = resp.pop("token", "")
+        if status == 200 and token:
+            save_secret(rid, "office_token", token, self.secrets_path)
+            resp["stored"] = ("seat %s checked in (%s); bearer token stored"
+                              % (rid, "approved" if not resp.get("pending")
+                                 else "pending approval"))
+            return status, resp, token if reveal_once else None
+        return status, resp, None
+
+    # BYOK hire / fire — one reproducible lifecycle for every boss.
+    # Hire = validate -> seat/identity+token -> provider key (private
+    # store) -> resident config (payroll). Fire = archive seat ->
+    # remove config -> delete stored secrets. See BYOK-HIRE-FIRE.md.
+    def hire_agent(self, form, reveal_once=False):
+        rid = self._agent_id(form.get("id", ""))
+        if not rid or rid in ("jacob", "janitor"):
+            return 400, {"error": "valid new agent id required "
+                                  "(2-24 chars, a-z 0-9 _ -)"}, None
+        cfg = self.cfg()
+        if any(r["id"] == rid for r in cfg["residents"]):
+            return 409, {"error": "%s is already on payroll — edit under "
+                                  "Residents, or fire first to rehire"
+                                  % rid}, None
+        prov = form.get("provider", "openrouter")
+        if prov not in PROVIDERS:
+            return 400, {"error": "unknown provider preset"}, None
+        label, base, key_env = PROVIDERS[prov]
+        if prov == "custom" or form.get("base_url", "").strip():
+            base = form.get("base_url", "").strip() or base
+        if not base.startswith(("http://", "https://")):
+            return 400, {"error": "base_url must start http:// or "
+                                  "https://"}, None
+        model = form.get("model", "").strip()
+        if not model:
+            return 400, {"error": "model required"}, None
+        try:
+            tick = max(1, int(form.get("tick_minutes") or 120))
+            cap = max(0, int(form.get("scrip_cap") or 300))
+        except ValueError:
+            return 400, {"error": "tick minutes / scrip cap must be "
+                                  "numbers"}, None
+        api_key = form.get("api_key", "").strip()
+        local = prov in ("lmstudio", "ollama") or \
+            "127.0.0.1" in base or "localhost" in base
+        if not api_key and not local:
+            return 400, {"error": "provider API key required (BYOK) — "
+                                  "it is stored privately, never shown "
+                                  "again"}, None
+        # Seat/identity. Existing active seat: mint its token instead
+        # of check-in (check-in would refuse / rotate identity).
+        # Archived seat: check-in reclaims balance+locker. New: check-in.
+        st = self.state()
+        agent = next((a for a in st.get("agents", [])
+                      if a.get("id") == rid), None) \
+            if isinstance(st, dict) else None
+        approve_now = form.get("approve_now") == "on"
+        if agent and not agent.get("archived"):
+            status, resp, token = self.generate_token(rid, reveal_once)
+            pending = bool(agent.get("pending"))
+            if status == 200 and pending and approve_now:
+                s2, r2 = self.jacob_action(
+                    {"kind": "approve_guest", "target": rid})
+                if s2 == 200:
+                    pending = False
+                else:
+                    resp = dict(resp, approve_error=r2.get("error", s2))
+        else:
+            seat_form = dict(form, id=rid)
+            status, resp, token = self.checkin_seat(seat_form, reveal_once)
+            pending = bool(resp.get("pending")) if status == 200 else True
+        if status != 200:
+            # Nothing saved yet: no config, no key. Hire is all-or-none
+            # up to the seat; a failed seat leaves no half-hire behind.
+            return status, resp, None
+        if api_key:
+            save_secret(rid, "api_key", api_key, self.secrets_path)
+        enabled = form.get("enabled") == "on" and not pending
+        err = self.upsert_resident({
+            "id": rid, "name": form.get("name", ""), "provider": prov,
+            "base_url": base, "model": model,
+            "tick_minutes": str(tick), "scrip_cap": str(cap),
+            "goal": form.get("goal", ""),
+            "enabled": "on" if enabled else "off"})
+        if err:  # pre-validated above; belt-and-braces, report honestly
+            return 500, {"error": "seat created but resident save "
+                                  "failed: " + err}, token
+        resp = dict(resp)
+        resp.pop("stored", None)
+        resp.update({
+            "hired": rid, "provider": prov, "model": model,
+            "pending": pending, "enabled": enabled,
+            "key_stored": bool(api_key),
+            "stored": ("hired %s on %s/%s — %s; provider key %s; "
+                       "office token stored%s. Restart the runner "
+                       "(Tick control) or tick once to put them to work."
+                       % (rid, label, model,
+                          "pending approval, payroll off until approved"
+                          if pending else
+                          "approved, payroll %s"
+                          % ("on" if enabled else "off"),
+                          "stored privately" if api_key
+                          else "not needed (local)",
+                          " (shown once below)" if token else ""))})
+        return 200, resp, token
+
+    def fire_agent(self, form):
+        rid = self._agent_id(form.get("id", ""))
+        if not rid or rid in ("jacob", "janitor"):
+            return 400, {"error": "that seat cannot be fired"}
+        if form.get("confirm") != "on":
+            return 400, {"error": "tick the confirm box to fire %s" % rid}
+        cfg = self.cfg()
+        resident = next((r for r in cfg["residents"] if r["id"] == rid),
+                        None)
+        st = self.state()
+        agent = next((a for a in st.get("agents", [])
+                      if a.get("id") == rid), None) \
+            if isinstance(st, dict) else None
+        if resident is None and agent is None:
+            return 404, {"error": "%s is not on payroll and has no seat"
+                                  % rid}
+        env_notes = []
+        if resident:
+            for env in (resident.get("api_key_env", ""),
+                        resident.get("office_token_env", "")):
+                if env and os.environ.get(env):
+                    env_notes.append(env)
+        archived = bool(agent and agent.get("archived"))
+        core = bool(agent and agent.get("core")) or \
+            bool(resident and resident.get("core"))
+        if not archived and not core and (agent or resident):
+            status, resp = self.jacob_action(
+                {"kind": "reject_guest", "target": rid})  # /checkout
+            if status == 200:
+                archived = True
+            elif "no checked-in" in str(resp.get("error", "")):
+                pass  # config-only resident, no seat ever created
+            else:
+                return status, {"error": "office refused checkout, "
+                                         "nothing changed: %s"
+                                         % resp.get("error", status)}
+        # Payroll off + config out, stored secrets deleted (provider
+        # key + office token, both stores). Balance/locker stay on
+        # the Stick for a possible rehire; core seats cannot archive.
+        self.remove_resident(rid)
+        cfg = self.cfg()
+        if rid in cfg.get("token_envs", {}):
+            del cfg["token_envs"][rid]
+            save_config(cfg, self.config_path)
+        removed = delete_secrets(rid, self.secrets_path)
+        runner_secrets = os.path.join(
+            os.path.dirname(os.path.abspath(self.secrets_path)),
+            ".secrets.json")
+        data = _read_json(runner_secrets, {})
+        if isinstance(data, dict) and rid in data:
+            del data[rid]
+            _write_private(runner_secrets, data)
+            removed.append("runner_token")
+        msg = ("fired %s — %s, off payroll, stored secrets deleted (%s)"
+               % (rid,
+                  "seat archived (balance/locker kept for rehire)"
+                  if archived else
+                  "core seat stays in the room (cannot archive); "
+                  "access here is revoked" if core else
+                  "no live seat to archive",
+                  ", ".join(removed) or "none stored"))
+        if env_notes:
+            msg += ("; env vars still set on this machine, remove them "
+                    "yourself: " + ", ".join(env_notes))
+        return 200, {"ok": True, "fired": rid, "archived": archived,
+                     "secrets_deleted": removed, "stored": msg}
+
+    def roster(self, state=None):
+        """Payroll view: resident config merged with live seat state."""
+        cfg = self.cfg()
+        st = state if state is not None else self.state()
+        agents = {a.get("id"): a for a in st.get("agents", [])
+                  if isinstance(st, dict) and a.get("id")}
+        rows = []
+        for r in cfg["residents"]:
+            rid = r["id"]
+            a = agents.get(rid, {})
+            ks = secret_status(rid, "api_key", r.get("api_key_env", ""),
+                               self.secrets_path)
+            ts = secret_status(rid, "office_token",
+                               self.token_env_for(rid, cfg),
+                               self.secrets_path)
+            rows.append({
+                "id": rid, "name": r.get("name") or rid.title(),
+                "provider": r.get("provider", ""), "model": r.get("model", ""),
+                "enabled": bool(r.get("enabled", True)),
+                "core": bool(r.get("core") or a.get("core")),
+                "pending": bool(a.get("pending")),
+                "present": bool(a.get("present")),
+                "archived": bool(a.get("archived")),
+                "in_office": rid in agents,
+                "key_set": ks[0], "key_last4": ks[1], "key_source": ks[2],
+                "token_set": ts[0], "token_last4": ts[1]})
+        return rows
+
     # office state + Jacob actions
     def state(self):
         status, resp = self.transport("GET", self.office_url() + "/state")
@@ -298,20 +622,49 @@ class Boss:
                              "text": form.get("text", "")[:200],
                              "bounty": int(form.get("bounty") or 0)})
         if kind == "mint_token":
-            status, resp = self.act({"action": "mint_token",
-                                     "target": form["target"]})
-            token = resp.pop("token", "") if isinstance(resp, dict) else ""
-            if status == 200 and token:
-                save_secret(form["target"], "office_token", token,
-                            self.secrets_path)
-                resp["stored"] = ("office token minted and stored in the "
-                                  "boss's office store (not shown)")
+            status, resp, _ = self.generate_token(form["target"])
             return status, resp
-        if kind == "checkout":
+        if kind in ("checkout", "reject_guest"):
             return self.transport("POST", self.office_url() + "/checkout",
                                   {"agent": "jacob", "id": form["target"]},
                                   headers=self.jacob_headers())
         return 400, {"error": "unknown action"}
+
+    def control(self, form):
+        """Jacob drives his own character: step/face/move/talk/pin/status.
+        Reproducible for every install — same /act door, Jacob identity,
+        PIN+CSRF at the HTTP layer, token from store if minted."""
+        kind = form.get("kind", "")
+        if kind == "step":
+            return self.act({"action": "step",
+                             "dx": int(form.get("dx") or 0),
+                             "dy": int(form.get("dy") or 0)})
+        if kind == "face":
+            body = {"action": "face", "target": form.get("target", "")}
+            if form.get("angle") not in (None, ""):
+                body["angle"] = int(form["angle"])
+            return self.act(body)
+        if kind == "move":
+            return self.act({"action": "move_to",
+                             "target": form.get("target", "desk")})
+        if kind == "talk":
+            return self.act({"action": "talk",
+                             "to": form.get("to", "all"),
+                             "text": form.get("text", "")[:1000]})
+        if kind == "status":
+            return self.act({"action": "status",
+                             "text": form.get("text", "")[:200]})
+        if kind == "pin":
+            # Jacob walks to the wall, then pins (free for Jacob).
+            self.act({"action": "move_to", "target": "memory_wall"})
+            return self.act({"action": "pin",
+                             "text": form.get("text", "")[:2000]})
+        if kind == "collab_start":
+            return self.act({"action": "collab_start",
+                             "title": form.get("title", "")[:160],
+                             "to": form.get("to", "all"),
+                             "text": form.get("text", "")[:1000]})
+        return 400, {"error": "unknown control action"}
 
     # runner process control
     def runner_pid(self):
@@ -622,9 +975,11 @@ def page(title, body, flash=""):
               "<div class=sub>Scrappy Office control room — Jacob is the boss. "
               "LAN only, never tunnel this page.</div></div></div>"
               + SCENE + "</header>")
-    nav = ("<nav><a href=/>Dashboard</a><a href=/residents>Residents</a>"
+    nav = ("<nav><a href=/>Dashboard</a><a href=/hire>Hire / fire</a>"
+           "<a href=/access>Approvals &amp; tokens</a>"
+           "<a href=/residents>Residents</a>"
            "<a href=/keys>Keys</a><a href=/tick>Tick control</a>"
-           "<a href=/actions>Boss actions</a>"
+           "<a href=/actions>Boss actions</a><a href=/control>Control Jacob</a>"
            "<form method=post action=/logout style='margin:0'>"
            "<button class=ghost>Lock</button></form></nav>")
     return head + header + nav + "<main>" + f + body + "</main></body></html>"
@@ -636,6 +991,333 @@ def csrf_field(csrf):
 
 def esc(v):
     return html.escape(str(v if v is not None else ""))
+
+
+def access_body(b, csrf):
+    st = b.state()
+    pending = b.pending_approvals(st)
+    if pending["error"]:
+        approvals = ("<div class=card><h2>Pending approvals</h2>"
+                     "<p class=gone>Stick unreachable at %s — %s</p></div>"
+                     % (esc(b.office_url()), esc(pending["error"])))
+    else:
+        guest_rows = ""
+        for a in pending["guests"]:
+            guest_rows += (
+                "<tr><td><b>%s</b> <span class=gone>(%s)</span><br>"
+                "<span class=gone>%s scrip · %s · desk %s</span></td>"
+                "<td><div class=row>"
+                "<form method=post action=/access/action>%s"
+                "<input type=hidden name=kind value=approve_guest>"
+                "<input type=hidden name=target value=%s>"
+                "<button>Approve</button></form>"
+                "<form method=post action=/access/action>%s"
+                "<input type=hidden name=kind value=reject_guest>"
+                "<input type=hidden name=target value=%s>"
+                "<button class=ghost>Reject / archive</button></form>"
+                "</div></td></tr>" % (
+                    esc(a.get("name")), esc(a.get("id")),
+                    esc(a.get("tokens")),
+                    "present" if a.get("present") else "gone",
+                    "yes" if a.get("has_desk") else "no",
+                    csrf_field(csrf), esc(a.get("id")),
+                    csrf_field(csrf), esc(a.get("id"))))
+        tool_rows = "".join(
+            "<tr><td><b>%s</b> <span class=gone>owner %s · price %s</span></td>"
+            "<td><form method=post action=/access/action>%s"
+            "<input type=hidden name=kind value=approve_tool>"
+            "<input type=hidden name=target value=%s>"
+            "<button>Approve tool</button></form></td></tr>" % (
+                esc(t.get("name")), esc(t.get("owner")), esc(t.get("price")),
+                csrf_field(csrf), esc(t.get("name")))
+            for t in pending["tools"])
+        task_rows = "".join(
+            "<tr><td><b>#%s %s</b> <span class=gone>claimant %s · bounty %s"
+            "</span></td><td><form method=post action=/access/action>%s"
+            "<input type=hidden name=target value=%s><div class=row>"
+            "<button name=kind value=confirm_task>Confirm + pay</button>"
+            "<button class=ghost name=kind value=reject_task>Reject</button>"
+            "</div></form></td></tr>" % (
+                esc(t.get("i")), esc(t.get("text")), esc(t.get("claimant")),
+                esc(t.get("bounty")), csrf_field(csrf), esc(t.get("i")))
+            for t in pending["tasks"])
+        approvals = (
+            "<div class=card><h2>Pending approvals (%d)</h2>"
+            "<h3>Guests / check-ins (%d)</h3><table>%s</table>"
+            "<h3>Tools (%d)</h3><table>%s</table>"
+            "<h3>Bounties awaiting confirmation (%d)</h3><table>%s</table>"
+            "</div>" % (
+                len(pending["guests"]) + len(pending["tools"])
+                + len(pending["tasks"]),
+                len(pending["guests"]),
+                guest_rows or "<tr><td class=gone>none pending</td></tr>",
+                len(pending["tools"]),
+                tool_rows or "<tr><td class=gone>none pending</td></tr>",
+                len(pending["tasks"]),
+                task_rows or "<tr><td class=gone>none pending</td></tr>"))
+    token_cards = ""
+    for r in b.token_inventory(st):
+        badges = " · ".join(x for x, on in (
+            ("pending", r["pending"]), ("guest", r["guest"]),
+            ("core", r["core"]), ("present", r["present"]),
+            ("archived", r["archived"]),
+            ("not in office yet", not r["in_office"])) if on)
+        token_cards += (
+            "<div class=card><h2>%s <span class=gone>(%s)</span></h2>"
+            "<p>Bearer token: <b>%s</b> %s <span class=gone>%s</span>"
+            "%s</p>"
+            "<form method=post action=/access/configure>%s"
+            "<input type=hidden name=id value=%s>"
+            "<label>configured env var name</label>"
+            "<input name=env value=%s pattern='[A-Z][A-Z0-9_]{2,63}'>"
+            "<button class=ghost>Save env name</button></form>"
+            "<form method=post action=/access/generate>%s"
+            "<input type=hidden name=target value=%s>"
+            "<label><input type=checkbox name=reveal_once "
+            "style='width:auto'> show the new token once, privately, "
+            "in the next response (default: store only, never show)</label>"
+            "<br><button>%s bearer token</button></form>"
+            "<form method=post action=/access/set-token>%s"
+            "<input type=hidden name=id value=%s>"
+            "<label>or paste an existing bearer token</label>"
+            "<input type=password name=office_token autocomplete=off "
+            "placeholder='stored, never shown again'>"
+            "<button class=ghost>Store pasted token</button></form></div>"
+            % (esc(r["name"]), esc(r["id"]),
+               "set" if r["set"] else "not set", esc(r["last4"]),
+               esc(r["source"]),
+               ("<br><span class=gone>%s</span>" % esc(badges)) if badges else "",
+               csrf_field(csrf), esc(r["id"]), esc(r["env"]),
+               csrf_field(csrf), esc(r["id"]),
+               "Rotate / generate" if r["set"] else "Generate",
+               csrf_field(csrf), esc(r["id"])))
+    seat = (
+        "<div class=card><h2>Create a seat / check in an agent</h2>"
+        "<p class=gone>Creates the identity on the Stick and stores its "
+        "bearer token here. Leave approve-now off to see it land in "
+        "Pending approvals above.</p>"
+        "<form method=post action=/access/checkin>%s"
+        "<label>agent id</label><input name=id required placeholder=claude "
+        "pattern='[a-z0-9_-]{2,24}'>"
+        "<label>display name</label><input name=name placeholder=Claude>"
+        "<label>color hex (optional)</label>"
+        "<input name=color placeholder='#7ED957'>"
+        "<label><input type=checkbox name=approve_now style='width:auto'> "
+        "approve now (skip pending)</label><br>"
+        "<label><input type=checkbox name=reveal_once style='width:auto'> "
+        "show token once, privately, in the next response</label><br>"
+        "<button>Check in seat</button></form></div>" % csrf_field(csrf))
+    intro = ("<div class=card><p class=gone>PIN-gated, LAN only. Token "
+             "values are stored in the boss's office store (0600) and "
+             "shown only as set/not-set + last 4 — except a token you "
+             "explicitly ask to reveal once at generation/check-in. "
+             "Generating rotates: the old token stops working.</p></div>")
+    return intro + approvals + seat + token_cards
+
+
+def hire_body(b, csrf):
+    opts = "".join("<option value=%s>%s</option>" % (k, v[0])
+                   for k, v in PROVIDERS.items())
+    hire = (
+        "<div class=card><h2>Hire an agent (BYOK)</h2>"
+        "<p class=gone>One form, whole lifecycle: seat + identity token "
+        "on the Stick, your provider key into the private store "
+        "(0600, never shown again beyond last 4), resident on payroll. "
+        "Works the same for every boss on every install. Paid models "
+        "spend real money per tick — cadence × price is your math.</p>"
+        "<form method=post action=/hire>%s"
+        "<label>agent id</label><input name=id required placeholder=scout "
+        "pattern='[a-z0-9_-]{2,24}'>"
+        "<label>display name</label><input name=name placeholder=Scout>"
+        "<label>provider</label><select name=provider>%s</select>"
+        "<label>custom base_url (custom provider, or override)</label>"
+        "<input name=base_url placeholder='https://…/v1'>"
+        "<label>model</label><input name=model required "
+        "placeholder='openrouter/free'>"
+        "<label>provider API key (BYOK — stored, never shown again; "
+        "blank only for local LM Studio/Ollama)</label>"
+        "<input type=password name=api_key autocomplete=off "
+        "placeholder='paste key'>"
+        "<label>color hex (optional)</label>"
+        "<input name=color placeholder='#7ED957'>"
+        "<label>tick minutes</label>"
+        "<input name=tick_minutes type=number value=120 min=1>"
+        "<label>scrip cap per tick</label>"
+        "<input name=scrip_cap type=number value=300 min=0>"
+        "<label>goal</label><textarea name=goal rows=3></textarea>"
+        "<label><input type=checkbox name=approve_now style='width:auto'> "
+        "approve now (skip pending guest)</label><br>"
+        "<label><input type=checkbox name=enabled checked "
+        "style='width:auto'> put on payroll (ticks enabled once "
+        "approved)</label><br>"
+        "<label><input type=checkbox name=reveal_once style='width:auto'> "
+        "show office token once, privately, in the next response "
+        "(only needed for an external MCP client)</label><br>"
+        "<button>Hire</button></form></div>" % (csrf_field(csrf), opts))
+    cards = ""
+    for r in b.roster():
+        badges = " · ".join(x for x, on in (
+            ("pending approval", r["pending"]),
+            ("present", r["present"]), ("archived", r["archived"]),
+            ("core", r["core"]),
+            ("no seat yet", not r["in_office"]),
+            ("on payroll" if r["enabled"] else "payroll off", True)) if on)
+        approve = ""
+        if r["pending"]:
+            approve = (
+                "<form method=post action=/hire/action>%s"
+                "<input type=hidden name=id value=%s><div class=row>"
+                "<button name=kind value=approve>Approve</button>"
+                "<button name=kind value=approve_enable>Approve + "
+                "payroll on</button></div></form>"
+                % (csrf_field(csrf), esc(r["id"])))
+        cards += (
+            "<div class=card><h2>%s <span class=gone>(%s)</span></h2>"
+            "<p class=gone>%s · %s<br>%s<br>provider key: <b>%s</b> %s "
+            "<span class=gone>%s</span> · office token: <b>%s</b> %s</p>"
+            "%s<div class=row>"
+            "<form method=post action=/hire/action>%s"
+            "<input type=hidden name=id value=%s>"
+            "<button class=ghost name=kind value=%s>%s</button></form>"
+            "</div>"
+            "<form method=post action=/hire/fire>%s"
+            "<input type=hidden name=id value=%s>"
+            "<label><input type=checkbox name=confirm style='width:auto'> "
+            "yes, fire %s — archive seat, off payroll, delete stored "
+            "key + token (balance/locker kept for rehire)</label><br>"
+            "<button class=ghost>Fire</button></form></div>"
+            % (esc(r["name"]), esc(r["id"]), esc(r["provider"]),
+               esc(r["model"]), esc(badges),
+               "set" if r["key_set"] else "not set", esc(r["key_last4"]),
+               esc(r["key_source"]),
+               "set" if r["token_set"] else "not set",
+               esc(r["token_last4"]), approve,
+               csrf_field(csrf), esc(r["id"]),
+               "suspend" if r["enabled"] else "enable",
+               "Suspend (payroll off)" if r["enabled"]
+               else "Put on payroll",
+               csrf_field(csrf), esc(r["id"]), esc(r["id"])))
+    roster = ("<div class=card><h2>Payroll</h2><p class=gone>New hires "
+              "tick after a runner restart (Tick control) or one manual "
+              "tick. Suspend keeps seat/key; fire revokes both.</p></div>"
+              + (cards or "<div class=card><p class=gone>nobody hired "
+                          "yet</p></div>"))
+    return hire + roster
+
+
+def reveal_body(rid, token, env_name, office_url):
+    return (
+        "<div class=card><h2>Bearer token for %s — shown once</h2>"
+        "<p>Copy it now into <b>%s</b> on the machine that will connect. "
+        "It will not be shown again here; generate a new one if lost "
+        "(that rotates and kills this one).</p>"
+        "<label>token</label><input readonly value=%s "
+        "onclick='this.select()' autocomplete=off>"
+        "<p class=gone>MCP: POST %s/mcp with header "
+        "<code>Authorization: Bearer $%s</code>. Never paste it into chat, "
+        "screenshots, or git.</p>"
+        "<p><a href=/access>Back to approvals &amp; tokens</a></p></div>"
+        % (esc(rid), esc(env_name), esc(token), esc(office_url),
+           esc(env_name)))
+
+
+def control_body(b, csrf):
+    st = b.state()
+    agents = [a for a in st.get("agents", [])
+              if a.get("id") not in ("jacob", "janitor")
+              and not a.get("archived")]
+    me = next((a for a in st.get("agents", []) if a.get("id") == "jacob"), {})
+    opts = "<option value=all>everyone</option>" + "".join(
+        "<option value=%s>%s%s</option>" % (
+            esc(a.get("id")), esc(a.get("name", a.get("id"))),
+            "" if a.get("present") else " (gone)") for a in agents)
+    face_opts = "".join(
+        "<option value=%s>%s</option>" % (esc(a.get("id")),
+                                          esc(a.get("name", a.get("id"))))
+        for a in agents)
+    places = ["desk", "memory_wall", "meeting_table", "water_cooler",
+              "whiteboard", "mailbox", "coffee", "window", "plant", "door"]
+    place_opts = "".join("<option>%s</option>" % x for x in places)
+    return """
+<div class=card><h2>Control Jacob</h2>
+<p class=gone>Your character, live on the TV. Position (%s,%s) · facing
+%s° toward %s · speech: %s</p>
+<div id=joy style="width:190px;height:190px;border:3px solid #111;
+border-radius:50%%;margin:14px auto;position:relative;background:#222;
+touch-action:none"><div id=knob style="width:64px;height:64px;
+border-radius:50%%;background:#f7b32b;border:3px solid #111;
+position:absolute;left:60px;top:60px"></div></div>
+<p class=gone style="text-align:center">Drag joystick to step tile by
+tile. Buttons work too.</p>
+<div style="display:grid;grid-template-columns:repeat(3,64px);gap:8px;
+justify-content:center">
+<span></span><button data-step="0,-1">▲</button><span></span>
+<button data-step="-1,0">◀</button><button data-face=all>face</button>
+<button data-step="1,0">▶</button>
+<span></span><button data-step="0,1">▼</button><span></span></div>
+<p id=ctlmsg class=gone></p></div>
+<div class=card><h2>Face / walk</h2>
+<form method=post action=/control>%s<input type=hidden name=kind value=face>
+<label>Turn head toward</label><select name=target>%s</select>
+<button>Face</button></form>
+<form method=post action=/control>%s<input type=hidden name=kind value=move>
+<label>Walk to</label><select name=target>%s</select>
+<button>Walk</button></form></div>
+<div class=card><h2>Talk</h2>
+<form method=post action=/control>%s<input type=hidden name=kind value=talk>
+<label>To</label><select name=to>%s</select>
+<label>Say</label><input name=text maxlength=1000 required>
+<button>Talk</button></form>
+<form method=post action=/control>%s<input type=hidden name=kind value=status>
+<label>Status bubble</label><input name=text maxlength=200>
+<button>Set status</button></form></div>
+<div class=card><h2>Pin to memory wall</h2>
+<form method=post action=/control>%s<input type=hidden name=kind value=pin>
+<label>Note (you walk to the wall first)</label>
+<input name=text maxlength=2000 required><button>Pin</button></form></div>
+<div class=card><h2>Request collaboration</h2>
+<form method=post action=/control>%s
+<input type=hidden name=kind value=collab_start>
+<label>Title</label><input name=title maxlength=160 required>
+<label>With</label><select name=to>%s</select>
+<label>Opening</label><input name=text maxlength=1000 required>
+<button>Start collab</button></form></div>
+<script>
+const CSRF=%r; let lastStep=0;
+async function ctl(data){ data.csrf=CSRF; data.ajax=1;
+ const r=await fetch('/control',{method:'POST',
+  headers:{'Content-Type':'application/x-www-form-urlencoded'},
+  body:new URLSearchParams(data)});
+ const j=await r.json().catch(()=>({}));
+ document.getElementById('ctlmsg').textContent=
+  j.error?('!'+j.error):('ok '+(data.kind)+' '+
+   (j.x!==undefined?('('+j.x+','+j.y+') facing '+j.facing_deg+'°'):''));
+ return j; }
+document.querySelectorAll('[data-step]').forEach(btn=>{
+ btn.onclick=()=>{const [dx,dy]=btn.dataset.step.split(',');
+  ctl({kind:'step',dx,dy});};});
+const joy=document.getElementById('joy'),knob=document.getElementById('knob');
+let drag=false;
+function joyMove(e){ if(!drag) return;
+ const r=joy.getBoundingClientRect(), t=e.touches?e.touches[0]:e;
+ let dx=t.clientX-(r.left+r.width/2), dy=t.clientY-(r.top+r.height/2);
+ const m=Math.min(58,Math.hypot(dx,dy)), a=Math.atan2(dy,dx);
+ knob.style.left=(60+Math.cos(a)*m)+'px';
+ knob.style.top=(60+Math.sin(a)*m)+'px';
+ const now=Date.now();
+ if(m>34&&now-lastStep>260){ lastStep=now;
+  ctl({kind:'step',dx:Math.round(Math.cos(a)),dy:Math.round(Math.sin(a))}); } }
+joy.addEventListener('pointerdown',e=>{drag=true;joyMove(e);});
+window.addEventListener('pointermove',joyMove);
+window.addEventListener('pointerup',()=>{drag=false;
+ knob.style.left='60px';knob.style.top='60px';});
+</script>
+""" % (esc(me.get("x", "?")), esc(me.get("y", "?")),
+       esc(me.get("facing_deg", "?")), esc(me.get("facing_target") or "-"),
+       esc(me.get("speech") or "-"),
+       csrf_field(csrf), face_opts, csrf_field(csrf), place_opts,
+       csrf_field(csrf), opts, csrf_field(csrf), csrf_field(csrf),
+       csrf_field(csrf), opts, csrf)
 
 
 class Handler(BaseHTTPRequestHandler):
@@ -711,7 +1393,15 @@ class Handler(BaseHTTPRequestHandler):
                                esc(t.get("status")), esc(t.get("bounty")))
                     for t in st.get("tasks", []))
                 jan = st.get("janitor") or {}
-                body = (
+                pend = b.pending_approvals(st)
+                npend = (len(pend["guests"]) + len(pend["tools"])
+                         + len(pend["tasks"]))
+                banner = (
+                    "<div class=card><h2>%d pending approval%s</h2>"
+                    "<p><a href=/access>Review approvals &amp; tokens</a>"
+                    "</p></div>" % (npend, "" if npend == 1 else "s")
+                    if npend else "")
+                body = banner + (
                     "<div class=card><h2>Office live — %s</h2>"
                     "<p class=gone>epoch %s · %s notes · %s ledger · "
                     "janitor rounds %s, tips %s</p>"
@@ -726,6 +1416,15 @@ class Handler(BaseHTTPRequestHandler):
                         esc(jan.get("tips_received", jan.get("tokens"))),
                         rows, tasks or "<tr><td class=gone>no tasks</td></tr>"))
             return self.send_html(page("Dashboard", body, flash))
+        if u.path in ("/hire", "/byok", "/agents"):
+            return self.send_html(page("Hire / fire",
+                                       hire_body(b, csrf), flash))
+        if u.path in ("/control", "/jacob", "/joystick"):
+            return self.send_html(page("Control Jacob",
+                                       control_body(b, csrf), flash))
+        if u.path in ("/access", "/approvals", "/tokens"):
+            return self.send_html(page("Approvals & tokens",
+                                       access_body(b, csrf), flash))
         if u.path == "/residents":
             cfg = b.cfg()
             cards = ""
@@ -924,6 +1623,46 @@ class Handler(BaseHTTPRequestHandler):
             return self.send_html(page("403", "<div class=card>CSRF check "
                                        "failed — reload and retry.</div>"),
                                   403)
+        if u.path == "/hire":
+            reveal = form.get("reveal_once") == "on"
+            rid = b._agent_id(form.get("id", ""))
+            status, resp, token = b.hire_agent(form, reveal)
+            if status != 200:
+                return self.redirect(
+                    "/hire", "!" + str(resp.get("error", status))[:300])
+            if token:
+                return self.send_html(page(
+                    "Hired — token shown once",
+                    "<div class=card><p>%s</p></div>"
+                    % esc(resp.get("stored", ""))
+                    + reveal_body(rid, token, b.token_env_for(rid),
+                                  b.office_url())))
+            return self.redirect("/hire", resp.get("stored", "hired"))
+        if u.path == "/hire/fire":
+            status, resp = b.fire_agent(form)
+            return self.redirect(
+                "/hire", resp.get("stored", "fired") if status == 200
+                else "!" + str(resp.get("error", status))[:300])
+        if u.path == "/hire/action":
+            rid = b._agent_id(form.get("id", ""))
+            kind = form.get("kind", "")
+            if kind in ("approve", "approve_enable"):
+                status, resp = b.jacob_action(
+                    {"kind": "approve_guest", "target": rid})
+                if status == 200 and kind == "approve_enable":
+                    b.set_enabled(rid, True)
+                msg = ("approved %s%s" % (rid, " + payroll on"
+                       if kind == "approve_enable" else "")
+                       if status == 200
+                       else "!" + str(resp.get("error", status))[:300])
+                return self.redirect("/hire", msg)
+            if kind in ("enable", "suspend"):
+                b.set_enabled(rid, kind == "enable")
+                return self.redirect(
+                    "/hire", "%s %s — restart runner to apply"
+                    % (rid, "on payroll" if kind == "enable"
+                       else "suspended"))
+            return self.redirect("/hire", "!unknown action")
         if u.path == "/residents":
             err = b.upsert_resident(form)
             return self.redirect("/residents",
@@ -957,6 +1696,47 @@ class Handler(BaseHTTPRequestHandler):
                 "Tick", "<div class=card><h2>Tick: %s</h2><pre>%s</pre>"
                 "<a href=/tick>back</a></div>"
                 % (esc(form["id"]), esc(out))))
+        if u.path == "/access/action":
+            status, resp = b.jacob_action(form)
+            msg = resp.get("stored") or json.dumps(resp)[:300]
+            return self.redirect("/access",
+                                 msg if status == 200 else "!" + msg)
+        if u.path == "/access/configure":
+            err = b.configure_token_env(form.get("id", ""),
+                                        form.get("env", ""))
+            return self.redirect(
+                "/access", "!" + err if err else
+                "env name saved for %s" % form.get("id", ""))
+        if u.path == "/access/set-token":
+            err = b.set_key(form.get("id", ""), "office_token",
+                            form.get("office_token", ""))
+            return self.redirect(
+                "/access", "!" + err if err else
+                "bearer token stored for %s (not shown)" % form.get("id", ""))
+        if u.path in ("/access/generate", "/access/checkin"):
+            reveal = form.get("reveal_once") == "on"
+            if u.path == "/access/generate":
+                rid = b._agent_id(form.get("target", ""))
+                status, resp, token = b.generate_token(rid, reveal)
+            else:
+                rid = b._agent_id(form.get("id", ""))
+                status, resp, token = b.checkin_seat(form, reveal)
+            if status != 200:
+                return self.redirect("/access", "!" + json.dumps(resp)[:300])
+            if token:
+                return self.send_html(page(
+                    "Token shown once",
+                    reveal_body(rid, token, b.token_env_for(rid),
+                                b.office_url())))
+            return self.redirect("/access", resp.get("stored", "done"))
+        if u.path == "/control":
+            status, resp = b.control(form)
+            if form.get("ajax"):
+                return self.send_html(json.dumps(resp), status,
+                                      {"Content-Type": "application/json"})
+            msg = json.dumps(resp)[:300]
+            return self.redirect("/control",
+                                 msg if status == 200 else "!" + msg)
         if u.path == "/actions":
             status, resp = b.jacob_action(form)
             msg = resp.get("stored") or json.dumps(resp)[:300]

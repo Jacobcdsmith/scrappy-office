@@ -170,7 +170,7 @@ public class OfficeService extends Service {
             if(parts.length<2){ respond(s,400,"{\"error\":\"malformed request line\"}"); s.close(); return; }
             String method=parts[0], path=parts[1];
             String route=path.split("\\?",2)[0];
-            int len=0, headerLines=0, headerBytes=0; String h, agentToken=null, auth=null;
+            int len=0, headerLines=0, headerBytes=0; String h, agentToken=null, auth=null, toolsHdr=null;
             while(true){
                 try { h=readLine(in,8192); }
                 catch(IOException e){ respond(s,431,"{\"error\":\"headers too large\"}"); s.close(); return; }
@@ -182,6 +182,8 @@ public class OfficeService extends Service {
                     auth=h.substring(h.indexOf(':')+1).trim();
                 if(h.toLowerCase().startsWith("x-agent-token:"))
                     agentToken=h.substring(h.indexOf(':')+1).trim();
+                if(h.toLowerCase().startsWith("x-office-tools:"))
+                    toolsHdr=h.substring(h.indexOf(':')+1).trim();
                 if(h.toLowerCase().startsWith("content-length:")){
                     try { len=Integer.parseInt(h.split(":")[1].trim()); }
                     catch(Exception e){ respond(s,400,"{\"error\":\"bad content-length\"}"); s.close(); return; }
@@ -209,17 +211,19 @@ public class OfficeService extends Service {
                         code=405; out="{\"error\":\"POST JSON-RPC to /mcp\"}";
                     } else {
                         Mcp mcp=new Mcp(office);
+                        boolean allTools="all".equalsIgnoreCase(toolsHdr==null?"":toolsHdr)
+                            ||path.contains("tools=all");
                         String trimmed=body.trim();
                         if(trimmed.startsWith("[")){
                             JSONArray batch=new JSONArray(trimmed), respArr=new JSONArray();
                             for(int i=0;i<batch.length();i++){
-                                JSONObject resp=mcp.handle(mcpAgent,batch.getJSONObject(i));
+                                JSONObject resp=mcp.handle(mcpAgent,batch.getJSONObject(i),allTools);
                                 if(resp!=null) respArr.put(resp);
                             }
                             if(respArr.length()==0){ code=202; out=""; }
                             else out=respArr.toString();
                         } else {
-                            JSONObject resp=mcp.handle(mcpAgent,new JSONObject(trimmed));
+                            JSONObject resp=mcp.handle(mcpAgent,new JSONObject(trimmed),allTools);
                             if(resp==null){ code=202; out=""; }
                             else out=resp.toString();
                         }
@@ -242,11 +246,14 @@ public class OfficeService extends Service {
                 } else if (route.equals("/checkout") && method.equals("POST")) {
                     out=office.checkout(new JSONObject(body),agentToken).toString(2);
                 } else if (route.equals("/inbox") && method.equals("POST")) {
-                    out=office.postInbox(new JSONObject(body)).toString(2);
+                    out=office.postInbox(new JSONObject(body),agentToken).toString(2);
+                } else if (route.equals("/nudge") && method.equals("POST")) {
+                    // Explicit user nudge: always wakes (wake floor).
+                    out=office.postInbox(new JSONObject(body).put("nudge",true),agentToken).toString(2);
                 } else if (route.equals("/inbox") && method.equals("GET")) {
                     String agent="muse";
                     if(path.contains("agent=")) agent=URLDecoder.decode(path.split("agent=")[1].split("&")[0],"UTF-8");
-                    out=office.drainInbox(agent).toString(2);
+                    out=office.drainInbox(agent,agentToken).toString(2);
                 } else if (route.equals("/outbox") && method.equals("POST")) {
                     out=office.postOutbox(new JSONObject(body)).toString(2);
                 } else if (route.equals("/outbox") && method.equals("GET")) {

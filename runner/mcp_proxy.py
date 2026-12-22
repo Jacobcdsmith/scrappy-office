@@ -1,20 +1,33 @@
 #!/usr/bin/env python3
 """OAuth door + path-restricted MCP proxy for Scrappy Office.
 
+Multi-identity, reproducible: every OAuth client is bound at
+registration to exactly one office identity (``chat`` for ChatGPT
+redirects, ``claude`` for Claude/Claude Code redirects, ``gemini``
+for Gemini app/CLI/Enterprise redirects; see IDENTITIES and
+runner/oauth-identities.example.json). That binding is
+carried through the approval transaction, authorization code, access
+and refresh tokens, and finally swapped for that identity's own
+office bearer. Claude therefore gets his own desk/locker/balance --
+as comfortable as any resident, never landing as Chat. Jacob's PIN
+approval page names the identity being approved.
+
 Public surface (through the Cloudflare tunnel) is deliberately tiny:
 
-  POST /mcp                                      -> Stick, Chat identity
+  POST /mcp                                      -> Stick, bound identity
   GET  /.well-known/oauth-protected-resource[/mcp]
   GET  /.well-known/oauth-authorization-server
   GET|POST /authorize                            -> Jacob PIN approval
   POST /token                                    -> code/refresh exchange
   POST /register                                 -> dynamic client registration
 
-Everything else 404s. ChatGPT receives short-lived OAuth access tokens
-issued here; the proxy swaps a valid OAuth token for Chat's office
-bearer internally. The office bearer is read from the Boss's Office
-secrets store (or OFFICE_TOKEN_CHAT) and never leaves hog. A direct
-office bearer is still accepted for Codex/local use.
+Everything else 404s. Clients receive short-lived OAuth access tokens
+issued here; the proxy swaps a valid OAuth token for the bound
+identity's office bearer internally. Office bearers are read from the
+Boss's Office secrets store (``<identity>.office_token``) or
+``OFFICE_TOKEN_<IDENTITY>`` and never leave hog. A direct office
+bearer for any configured identity is still accepted for
+Codex/Claude Code/local use and maps to that identity only.
 
 Approval uses the Boss's Office PIN hash (.companion-auth.json). If no
 PIN hash exists yet, a one-time approval code is generated into
@@ -57,8 +70,62 @@ CHATGPT_REDIRECTS = {
 }
 CHATGPT_REDIRECT_RE = re.compile(
     r"^https://chatgpt\.com/connector/oauth/[A-Za-z0-9_-]{1,128}$")
-CIMD_RE = re.compile(
+CHATGPT_CIMD_RE = re.compile(
     r"^https://chatgpt\.com/oauth/(?:[A-Za-z0-9_-]{1,128}/)?client\.json$")
+# Claude hosted apps share one callback; Claude Code uses loopback.
+CLAUDE_REDIRECTS = {
+    "https://claude.ai/api/mcp/auth_callback",
+    "https://claude.com/api/mcp/auth_callback",
+}
+CLAUDE_LOOPBACK_RE = re.compile(
+    r"^http://(?:localhost|127\.0\.0\.1):[0-9]{1,5}/callback$")
+CLAUDE_CIMD_RE = re.compile(
+    r"^https://Muse\.(?:ai|com)/oauth/[A-Za-z0-9/_-]{1,200}$")
+# Gemini app (Connected Apps custom MCP) callbacks are Google's
+# user-bound relay: oauth-redirect.googleusercontent.com/r/<id>
+# (official allowlist: developers.google.com/connected-apps/mcp/oauth
+# -- /r/ and /a/ on prod/sandbox/test relay hosts). Gemini CLI uses
+# a loopback /oauth/callback; Gemini Enterprise uses the Vertex AI
+# Search redirect; Antigravity uses its own callback.
+GEMINI_REDIRECT_RE = re.compile(
+    r"^https://oauth-redirect(?:-sandbox|-test)?"
+    r"\.googleusercontent\.com/[ra]/[A-Za-z0-9._~-]+"
+    r"(?:/[A-Za-z0-9._~-]+)*$")
+GEMINI_REDIRECTS = {
+    "https://vertexaisearch.cloud.google.com/oauth-redirect",
+    "https://antigravity.google/oauth-callback",
+}
+GEMINI_LOOPBACK_RE = re.compile(
+    r"^http://(?:localhost|127\.0\.0\.1):[0-9]{1,5}/oauth/callback$")
+# Gemini compatibility scopes (Google support guidance for custom
+# MCP): accepted for the gemini identity only, mapped onto the
+# office grant; never advertised to other clients.
+GEMINI_COMPAT_SCOPES = {
+    "ACCESS_VIEW_MANAGE_MCP_CONTENT",
+    "SHARE_THROUGH_MCP_CONVERSATION_INFO",
+}
+
+# The reproducible identity registry. Add a resident door by adding an
+# entry here (plus its seat/token in Boss's Office); no other code
+# changes. Enabled set: --identities / SCRAPPY_OAUTH_IDENTITIES.
+IDENTITIES = {
+    "chat": {
+        "display": "Chat",
+        "client_label": "ChatGPT",
+        "predefined_client_id": "scrappy-office-chatgpt",
+    },
+    "claude": {
+        "display": "Claude",
+        "client_label": "Claude",
+        "predefined_client_id": "scrappy-office-claude",
+    },
+    "gemini": {
+        "display": "Gemini",
+        "client_label": "Gemini",
+        "predefined_client_id": "scrappy-office-gemini",
+    },
+}
+ENABLED_IDENTITIES = tuple(IDENTITIES)
 
 _lock = threading.Lock()
 _pin_failures = {}  # ip -> [timestamps]
@@ -116,12 +183,26 @@ def load_state(path=None):
     state.setdefault("refresh_tokens", {})
     if not state.get("server_secret"):
         state["server_secret"] = secrets.token_urlsafe(48)
-    if not state.get("predefined_client"):
-        state["predefined_client"] = {
-            "client_id": "scrappy-office-chatgpt",
-            "secret_hash": _sha(secrets.token_urlsafe(32)),
-            "secret_set": False,
-        }
+    # Predefined clients, one per identity. Legacy single
+    # ``predefined_client`` (Chat) migrates in and stays mirrored so
+    # older tooling/state keeps working.
+    predefined = state.get("predefined_clients")
+    if not isinstance(predefined, dict):
+        predefined = {}
+    legacy = state.get("predefined_client")
+    if isinstance(legacy, dict) and legacy.get("client_id") and \
+            "chat" not in predefined:
+        predefined["chat"] = legacy
+    for identity, spec in IDENTITIES.items():
+        rec = predefined.get(identity)
+        if not isinstance(rec, dict) or not rec.get("client_id"):
+            predefined[identity] = {
+                "client_id": spec["predefined_client_id"],
+                "secret_hash": _sha(secrets.token_urlsafe(32)),
+                "secret_set": False,
+            }
+    state["predefined_clients"] = predefined
+    state["predefined_client"] = predefined["chat"]
     return state
 
 
@@ -134,13 +215,17 @@ def save_state(state, path=None):
     _write_private(path or STATE_PATH, state)
 
 
-def office_token():
-    token = os.environ.get("OFFICE_TOKEN_CHAT", "")
+def office_token(identity="chat"):
+    if identity not in IDENTITIES:
+        return ""
+    token = os.environ.get("OFFICE_TOKEN_" + identity.upper(), "")
     if token:
         return token
     data = _read_json(SECRETS_PATH, {})
     if isinstance(data, dict):
-        return str(data.get("chat", {}).get("office_token", "") or "")
+        rec = data.get(identity, {})
+        if isinstance(rec, dict):
+            return str(rec.get("office_token", "") or "")
     return ""
 
 
@@ -174,13 +259,46 @@ def rotate_approval_code():
         f.write(code + "\n")
 
 
-def valid_redirect(uri):
-    return uri in CHATGPT_REDIRECTS or bool(CHATGPT_REDIRECT_RE.match(uri or ""))
+def redirect_identity(uri):
+    """Office identity a redirect URI belongs to, or None."""
+    uri = uri or ""
+    if uri in CHATGPT_REDIRECTS or CHATGPT_REDIRECT_RE.match(uri):
+        return "chat"
+    if uri in CLAUDE_REDIRECTS or CLAUDE_LOOPBACK_RE.match(uri):
+        return "claude"
+    if (uri in GEMINI_REDIRECTS or GEMINI_REDIRECT_RE.match(uri)
+            or GEMINI_LOOPBACK_RE.match(uri)):
+        return "gemini"
+    return None
+
+
+def valid_redirect(uri, identity=None):
+    found = redirect_identity(uri)
+    return found is not None and (identity is None or found == identity) \
+        and found in ENABLED_IDENTITIES
+
+
+def redirects_identity(uris):
+    """Identity iff every redirect belongs to the same enabled one."""
+    found = {redirect_identity(u) for u in uris or []}
+    if len(found) != 1:
+        return None
+    identity = found.pop()
+    return identity if identity in ENABLED_IDENTITIES else None
+
+
+def cimd_identity(client_id):
+    if CHATGPT_CIMD_RE.match(client_id or ""):
+        return "chat" if "chat" in ENABLED_IDENTITIES else None
+    if CLAUDE_CIMD_RE.match(client_id or ""):
+        return "claude" if "claude" in ENABLED_IDENTITIES else None
+    return None
 
 
 def fetch_cimd(client_id):
-    """Fetch ChatGPT's client metadata document (allowlisted host/path)."""
-    if not CIMD_RE.match(client_id or ""):
+    """Fetch a client metadata document (allowlisted host/path)."""
+    identity = cimd_identity(client_id)
+    if not identity:
         return None
     cached = _cimd_cache.get(client_id)
     if cached and cached[0] > _now():
@@ -201,7 +319,8 @@ def fetch_cimd(client_id):
     redirects = doc.get("redirect_uris") or []
     if not isinstance(redirects, list) or not redirects:
         return None
-    if not all(isinstance(u, str) and valid_redirect(u) for u in redirects):
+    if not all(isinstance(u, str) and valid_redirect(u, identity)
+               for u in redirects):
         return None
     _cimd_cache[client_id] = (_now() + 3600, doc)
     return doc
@@ -221,7 +340,11 @@ class Handler(http.server.BaseHTTPRequestHandler):
         or MCP without exposing credentials."""
         try:
             ua = (self.headers.get("User-Agent") or "").lower()
-            if "openai" in ua or "chatgpt" in ua:
+            if "google" in ua or "gemini" in ua:
+                client = "google"
+            elif "anthropic" in ua or "claude" in ua:
+                client = "anthropic"
+            elif "openai" in ua or "chatgpt" in ua:
                 client = "openai"
             elif "curl" in ua:
                 client = "curl"
@@ -339,21 +462,36 @@ class Handler(http.server.BaseHTTPRequestHandler):
         """Return normalized client record or None."""
         if not client_id:
             return None
-        pre = state.get("predefined_client", {})
-        if client_id == pre.get("client_id"):
-            return {"client_id": client_id, "kind": "predefined",
-                    "redirect_uris": sorted(CHATGPT_REDIRECTS),
-                    "auth_method": "client_secret_basic",
-                    "secret_hash": pre.get("secret_hash", "")}
+        for identity, pre in state.get("predefined_clients", {}).items():
+            if identity not in ENABLED_IDENTITIES:
+                continue
+            if isinstance(pre, dict) and client_id == pre.get("client_id"):
+                redirects = sorted({
+                    "chat": CHATGPT_REDIRECTS,
+                    "claude": CLAUDE_REDIRECTS,
+                    "gemini": GEMINI_REDIRECTS,
+                }.get(identity, ()))
+                return {"client_id": client_id, "kind": "predefined",
+                        "identity": identity,
+                        "redirect_uris": redirects,
+                        "auth_method": "client_secret_basic",
+                        "secret_hash": pre.get("secret_hash", "")}
         rec = state.get("clients", {}).get(client_id)
         if isinstance(rec, dict):
+            # Clients registered before multi-identity were Chat-only.
+            identity = rec.get("identity") or redirects_identity(
+                rec.get("redirect_uris", [])) or "chat"
+            if identity not in ENABLED_IDENTITIES:
+                return None
             return {"client_id": client_id, "kind": "dynamic",
+                    "identity": identity,
                     "redirect_uris": rec.get("redirect_uris", []),
                     "auth_method": rec.get("auth_method", "none"),
                     "secret_hash": rec.get("secret_hash", "")}
         doc = fetch_cimd(client_id)
         if doc:
             return {"client_id": client_id, "kind": "cimd",
+                    "identity": cimd_identity(client_id),
                     "redirect_uris": doc.get("redirect_uris", []),
                     "auth_method": "none", "secret_hash": ""}
         return None
@@ -367,12 +505,15 @@ class Handler(http.server.BaseHTTPRequestHandler):
         except ValueError:
             return self._error(400, "invalid_client_metadata", "JSON required")
         redirects = req.get("redirect_uris") or []
-        if (not isinstance(redirects, list) or not redirects
-                or not all(isinstance(u, str) and valid_redirect(u)
-                           for u in redirects)):
+        identity = (redirects_identity(redirects)
+                    if isinstance(redirects, list) and redirects
+                    and all(isinstance(u, str) for u in redirects)
+                    else None)
+        if not identity:
             return self._error(
                 400, "invalid_redirect_uri",
-                "only ChatGPT connector redirect URIs are accepted")
+                "redirect URIs must all belong to one enabled identity "
+                "(ChatGPT, Claude, or Gemini connector callbacks)")
         auth_method = req.get("token_endpoint_auth_method") or "none"
         if auth_method not in ("none", "client_secret_basic",
                                "client_secret_post"):
@@ -383,7 +524,7 @@ class Handler(http.server.BaseHTTPRequestHandler):
         with _lock:
             state = load_state()
             rec = {"redirect_uris": redirects, "auth_method": auth_method,
-                   "created_at": _now(),
+                   "identity": identity, "created_at": _now(),
                    "client_name": str(req.get("client_name", ""))[:120]}
             if auth_method != "none":
                 secret = secrets.token_urlsafe(32)
@@ -442,7 +583,9 @@ class Handler(http.server.BaseHTTPRequestHandler):
         if not client:
             return None, (400, "invalid_client", "unknown client_id")
         redirect_uri = params.get("redirect_uri", "")
-        if redirect_uri not in client["redirect_uris"]:
+        if redirect_uri not in client["redirect_uris"] and not (
+                client["kind"] == "predefined"
+                and valid_redirect(redirect_uri, client["identity"])):
             return None, (400, "invalid_request", "redirect_uri mismatch")
         return client, None
 
@@ -464,13 +607,20 @@ class Handler(http.server.BaseHTTPRequestHandler):
             return self._redirect_error(redirect_uri, "invalid_target",
                                         state_param, "unknown resource")
         scope = params.get("scope", SCOPE)
-        if scope and set(scope.split()) - {SCOPE}:
+        allowed = {SCOPE} | (GEMINI_COMPAT_SCOPES
+                             if client["identity"] == "gemini" else set())
+        if scope and set(scope.split()) - allowed:
             return self._redirect_error(redirect_uri, "invalid_scope",
                                         state_param)
+        # Granted scope: office always, plus any Gemini compat scope
+        # requested (preserved through code/refresh/token response).
+        granted = " ".join([SCOPE] + sorted(
+            set(scope.split()) & GEMINI_COMPAT_SCOPES))
         payload = {
-            "client_id": client["client_id"], "redirect_uri": redirect_uri,
+            "client_id": client["client_id"], "identity": client["identity"],
+            "redirect_uri": redirect_uri,
             "code_challenge": params["code_challenge"],
-            "resource": self._base() + "/mcp", "scope": SCOPE,
+            "resource": self._base() + "/mcp", "scope": granted,
             "state": state_param, "exp": _now() + TXN_TTL,
             "nonce": secrets.token_urlsafe(12),
         }
@@ -491,17 +641,20 @@ font-size:18px;border-radius:8px;border:1px solid #888;box-sizing:border-box}
 button{width:100%%;padding:12px;margin-top:14px;font-size:17px;border:0;
 border-radius:8px;background:#d9a441;color:#17202a;font-weight:700}
 small{opacity:.8}</style><div class=card>
-<h2>Scrappy Office</h2><p>ChatGPT is asking to enter as <b>Chat</b> —
-his desk, locker, balance, and tools. Approve only if you just started
-this connector setup.</p>
+<h2>Scrappy Office</h2><p>%s is asking to enter as <b>%s</b> —
+his own desk, locker, balance, and tools. Approve only if you just
+started this connector setup.</p>
 <form method=post action=/authorize>
 <input type=hidden name=txn value="%s">
 <label>%s</label>
 <input type=password name=pin autocomplete=current-password autofocus>
-<button type=submit>Approve Chat</button></form>
+<button type=submit>Approve %s</button></form>
 <small>Access expires in 1 hour; refresh lasts 30 days. The office
 token never leaves hog.</small></div>""" % (
-            html.escape(txn, quote=True), html.escape(pin_label))
+            html.escape(IDENTITIES[client["identity"]]["client_label"]),
+            html.escape(IDENTITIES[client["identity"]]["display"]),
+            html.escape(txn, quote=True), html.escape(pin_label),
+            html.escape(IDENTITIES[client["identity"]]["display"]))
         self._reply(200, page, "text/html; charset=utf-8",
                     {"Content-Security-Policy":
                      "default-src 'none'; style-src 'unsafe-inline'; "
@@ -535,6 +688,7 @@ token never leaves hog.</small></div>""" % (
             code = secrets.token_urlsafe(32)
             state["codes"][_sha(code)] = {
                 "client_id": payload["client_id"],
+                "identity": payload.get("identity", "chat"),
                 "redirect_uri": payload["redirect_uri"],
                 "code_challenge": payload["code_challenge"],
                 "resource": payload["resource"], "scope": payload["scope"],
@@ -545,9 +699,25 @@ token never leaves hog.</small></div>""" % (
         if payload.get("state"):
             q["state"] = payload["state"]
         sep = "&" if "?" in payload["redirect_uri"] else "?"
-        self._reply(302, b"", headers={
-            "Location": payload["redirect_uri"] + sep
-                        + urllib.parse.urlencode(q)})
+        target = payload["redirect_uri"] + sep + urllib.parse.urlencode(q)
+        if GEMINI_REDIRECT_RE.match(payload["redirect_uri"]):
+            # Google's relay answers with a second redirect to another
+            # Google origin; Chrome checks every hop of a form POST's
+            # redirect chain against the consent page's CSP form-action
+            # and cancels the chain, so Gemini never sees the code.
+            # A 200 meta-refresh page is not a form submission.
+            page = ("<!doctype html><meta charset=utf-8>"
+                    "<meta name=referrer content=no-referrer>"
+                    "<meta http-equiv=refresh content=\"0;url=%s\">"
+                    "<title>Scrappy Office</title>"
+                    "<p>Approved. Returning to Gemini\u2026 "
+                    "<a href=\"%s\">continue</a></p>"
+                    % (html.escape(target, quote=True),
+                       html.escape(target, quote=True)))
+            return self._reply(200, page, "text/html; charset=utf-8", {
+                "Content-Security-Policy": "default-src 'none'",
+                "Referrer-Policy": "no-referrer"})
+        self._reply(302, b"", headers={"Location": target})
 
     # ------------------------------------------------------------- token
     def _client_auth(self, state, form):
@@ -574,18 +744,19 @@ token never leaves hog.</small></div>""" % (
         return client, None
 
     def _issue_tokens(self, state, client_id, resource, scope,
-                      with_refresh=True):
+                      with_refresh=True, identity="chat",
+                      refresh_value=None):
         access = secrets.token_urlsafe(32)
         state["access_tokens"][_sha(access)] = {
             "client_id": client_id, "resource": resource, "scope": scope,
-            "identity": "chat", "expires_at": _now() + ACCESS_TTL}
+            "identity": identity, "expires_at": _now() + ACCESS_TTL}
         body = {"access_token": access, "token_type": "Bearer",
                 "expires_in": ACCESS_TTL, "scope": scope}
         if with_refresh:
-            refresh = secrets.token_urlsafe(40)
+            refresh = refresh_value or secrets.token_urlsafe(40)
             state["refresh_tokens"][_sha(refresh)] = {
                 "client_id": client_id, "resource": resource, "scope": scope,
-                "identity": "chat", "expires_at": _now() + REFRESH_TTL}
+                "identity": identity, "expires_at": _now() + REFRESH_TTL}
             body["refresh_token"] = refresh
         return body
 
@@ -612,6 +783,7 @@ token never leaves hog.</small></div>""" % (
                     return self._error(400, "invalid_grant",
                                        "code expired or already used")
                 if (rec["client_id"] != client["client_id"]
+                        or rec.get("identity", "chat") != client["identity"]
                         or rec["redirect_uri"] != form.get("redirect_uri", "")):
                     save_state(state)
                     return self._error(400, "invalid_grant",
@@ -624,26 +796,36 @@ token never leaves hog.</small></div>""" % (
                     save_state(state)
                     return self._error(400, "invalid_grant",
                                        "PKCE verification failed")
-                body = self._issue_tokens(state, client["client_id"],
-                                          resource, rec.get("scope", SCOPE))
+                body = self._issue_tokens(
+                    state, client["client_id"], resource,
+                    rec.get("scope", SCOPE), identity=client["identity"])
             elif grant == "refresh_token":
                 old_hash = _sha(form.get("refresh_token", ""))
                 rec = state["refresh_tokens"].pop(old_hash, None)
                 if (not rec or rec.get("expires_at", 0) < _now()
+                        or rec.get("identity", "chat") != client["identity"]
                         or rec["client_id"] != client["client_id"]):
                     save_state(state)
                     return self._error(400, "invalid_grant",
                                        "refresh token expired or revoked")
-                body = self._issue_tokens(state, client["client_id"],
-                                          resource, rec.get("scope", SCOPE))
+                # Gemini: Google persistent linking expects the same
+                # refresh token back (extended), not a rotated one.
+                # Chat/Claude keep rotating refresh.
+                keep = (form.get("refresh_token", "")
+                        if client["identity"] == "gemini" else None)
+                body = self._issue_tokens(
+                    state, client["client_id"], resource,
+                    rec.get("scope", SCOPE), identity=client["identity"],
+                    refresh_value=keep)
             elif grant == "client_credentials":
                 # Manual-form fallback only: confidential predefined client.
                 if client["kind"] != "predefined":
                     return self._error(
                         400, "unsupported_grant_type",
                         "client_credentials is only for the predefined client")
-                body = self._issue_tokens(state, client["client_id"],
-                                          resource, SCOPE, with_refresh=False)
+                body = self._issue_tokens(
+                    state, client["client_id"], resource, SCOPE,
+                    with_refresh=False, identity=client["identity"])
             else:
                 return self._error(400, "unsupported_grant_type", grant)
             save_state(state)
@@ -651,32 +833,43 @@ token never leaves hog.</small></div>""" % (
 
     # ------------------------------------------------------------- MCP
     def _mcp_authorized(self):
+        """Return (authorized, office_bearer, identity).
+
+        Direct bearer: matches exactly one configured identity's
+        office token. OAuth bearer: identity was bound at client
+        registration and carried through code/refresh; swap for that
+        identity's office token only.
+        """
         auth = self.headers.get("Authorization", "")
         bearer = auth[7:].strip() if auth.lower().startswith("bearer ") else ""
-        office = office_token()
-        if not office:
-            return False, ""
-        authorized = bool(bearer) and hmac.compare_digest(bearer, office)
-        if bearer and not authorized:
-            with _lock:
-                state = load_state()
-                rec = state["access_tokens"].get(_sha(bearer))
-                authorized = bool(
-                    rec and rec.get("expires_at", 0) > _now()
-                    and rec.get("identity") == "chat"
-                    and rec.get("resource") in (self._base() + "/mcp",
-                                                self._base()))
-                save_state(state)
-        return authorized, office
+        if not bearer:
+            return False, "", ""
+        for identity in ENABLED_IDENTITIES:
+            office = office_token(identity)
+            if office and hmac.compare_digest(bearer, office):
+                return True, office, identity
+        with _lock:
+            state = load_state()
+            rec = state["access_tokens"].get(_sha(bearer))
+            save_state(state)
+        if (rec and rec.get("expires_at", 0) > _now()
+                and rec.get("identity", "chat") in ENABLED_IDENTITIES
+                and rec.get("resource") in (self._base() + "/mcp",
+                                            self._base())):
+            identity = rec.get("identity", "chat")
+            return True, office_token(identity), identity
+        return False, "", ""
 
     def _mcp(self):
         raw = self._read_body()
         if raw is None:
             return self._error(413, "invalid_request", "body too large")
-        authorized, office = self._mcp_authorized()
-        if not office:
-            return self._error(503, "temporarily_unavailable",
-                               "office identity is not configured on hog")
+        authorized, office, identity = self._mcp_authorized()
+        if authorized and not office:
+            return self._error(
+                503, "temporarily_unavailable",
+                "office identity %s is not configured on hog "
+                "(create his seat / token in Boss's Office)" % identity)
         if not authorized:
             return self._reply(
                 401, {"error": "invalid_token",
@@ -719,7 +912,7 @@ token never leaves hog.</small></div>""" % (
                 parsed.query, keep_blank_values=True).items()}
             return self._authorize_get(params)
         if path == "/mcp":
-            authorized, _office = self._mcp_authorized()
+            authorized, _office, _identity = self._mcp_authorized()
             if authorized:
                 # No server-initiated SSE stream; POST is the transport.
                 # Returning 401 here would make a valid OAuth token look
@@ -760,7 +953,7 @@ token never leaves hog.</small></div>""" % (
 
 def main():
     global STICK, SECRETS_PATH, AUTH_PATH, STATE_PATH, APPROVAL_CODE_PATH
-    global PUBLIC_BASE, ACCESS_LOG_PATH
+    global PUBLIC_BASE, ACCESS_LOG_PATH, ENABLED_IDENTITIES
     ap = argparse.ArgumentParser()
     ap.add_argument("--port", type=int, default=8773)
     ap.add_argument("--stick", default=STICK)
@@ -771,31 +964,52 @@ def main():
     ap.add_argument("--approval-code", default=APPROVAL_CODE_PATH)
     ap.add_argument("--public-base", default=os.environ.get(
         "SCRAPPY_PUBLIC_BASE", ""))
+    ap.add_argument("--identities", default=os.environ.get(
+        "SCRAPPY_OAUTH_IDENTITIES", ",".join(IDENTITIES)),
+        help="comma-separated enabled office identities "
+             "(default: chat,claude,gemini)")
     ap.add_argument("--init-predefined-secret", action="store_true",
-                    help="generate predefined client secret into the Boss's "
-                         "Office secrets store (chat.oauth_client_secret) "
-                         "if unset; never prints it")
+                    help="generate predefined client secrets into the "
+                         "Boss's Office secrets store "
+                         "(<identity>.oauth_client_secret) if unset; "
+                         "never prints them")
     a = ap.parse_args()
     STICK, SECRETS_PATH, AUTH_PATH = a.stick, a.secrets, a.auth
     STATE_PATH, APPROVAL_CODE_PATH = a.state, a.approval_code
     ACCESS_LOG_PATH = a.access_log
     PUBLIC_BASE = a.public_base
+    enabled = tuple(i.strip() for i in a.identities.split(",") if i.strip())
+    unknown = [i for i in enabled if i not in IDENTITIES]
+    if unknown or not enabled:
+        ap.error("unknown identities: %s (known: %s)"
+                 % (", ".join(unknown), ", ".join(IDENTITIES)))
+    ENABLED_IDENTITIES = enabled
     with _lock:
         state = load_state()
-        if a.init_predefined_secret and not state["predefined_client"].get(
-                "secret_set"):
-            secret = secrets.token_urlsafe(32)
-            state["predefined_client"]["secret_hash"] = _sha(secret)
-            state["predefined_client"]["secret_set"] = True
+        if a.init_predefined_secret:
             store = _read_json(SECRETS_PATH, {})
             if not isinstance(store, dict):
                 store = {}
-            store.setdefault("chat", {})["oauth_client_secret"] = secret
-            _write_private(SECRETS_PATH, store)
+            changed = False
+            for identity in ENABLED_IDENTITIES:
+                rec = state["predefined_clients"][identity]
+                if rec.get("secret_set"):
+                    continue
+                secret = secrets.token_urlsafe(32)
+                rec["secret_hash"] = _sha(secret)
+                rec["secret_set"] = True
+                store.setdefault(identity, {})[
+                    "oauth_client_secret"] = secret
+                changed = True
+            if changed:
+                _write_private(SECRETS_PATH, store)
+            if "chat" in state["predefined_clients"]:
+                state["predefined_client"] = \
+                    state["predefined_clients"]["chat"]
         save_state(state)
     srv = http.server.ThreadingHTTPServer(("127.0.0.1", a.port), Handler)
-    print("oauth+mcp proxy 127.0.0.1:%d -> %s/mcp" % (a.port, STICK),
-          flush=True)
+    print("oauth+mcp proxy 127.0.0.1:%d -> %s/mcp identities=%s"
+          % (a.port, STICK, ",".join(ENABLED_IDENTITIES)), flush=True)
     srv.serve_forever()
 
 

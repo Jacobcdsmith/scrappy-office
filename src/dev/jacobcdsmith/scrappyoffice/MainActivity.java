@@ -1050,6 +1050,16 @@ private void drawJanitor(Canvas c,Office.Agent a,float cx,float cy,float tile,bo
             else if(a.human) drawJacob(c,cx,baseY,u,pose,t,blink,legA,legB,armSwing);
             else drawAgentBody(c,a,cx,baseY,u,pose,t,blink,legA,legB,armSwing,body,dark,hunch,load);
             p.setAntiAlias(true);
+            // v0.7 head-turn: gaze tick at facing angle (free state, visible)
+            {
+                double rad=Math.toRadians(a.facingDeg);
+                float gx2=cx+(float)Math.cos(rad)*tile*0.34f;
+                float gy2=baseY-u*15+(float)Math.sin(rad)*tile*0.16f;
+                p.setColor(0xFFFFC94D);
+                c.drawCircle(gx2,gy2,Math.max(2f,u*0.9f),p);
+                p.setColor(withAlpha(0xFFFFC94D,0.55f));
+                c.drawLine(cx,baseY-u*15,gx2,gy2,p);
+            }
             // paper burden on the back
             if(load>=30){
                 int sheets=load/10;
@@ -1909,7 +1919,7 @@ void drawHeader(Canvas c,Office o,int W,float u,long now){
 
     // uptime + notes, left of the pill
     p.setTypeface(SANS); p.setColor(FAINT); p.setTextSize(19*u);
-    String meta="v0.6 · epoch "+o.epoch+"  ·  "+uptime(now-o.bootTime)+"  ·  "
+    String meta="v"+Office.VERSION+" · epoch "+o.epoch+"  ·  "+uptime(now-o.bootTime)+"  ·  "
               + o.notes.size()+" notes  ·  "+o.ledger.size()+" ledger";
     c.drawText(meta,pillX-24*u-p.measureText(meta),pillY+22*u,p);
 
@@ -1993,8 +2003,12 @@ List<String> wrap(String s,float maxW){
 }
 
 void drawBubble(Canvas c,Office.Agent a,float cx,float cy,float tile,boolean bottomRow,float u,long now){
-    if(a.status==null||a.status.isEmpty()) return;
-    String text=a.status.startsWith("!")?a.status.substring(1).trim():a.status;
+    boolean speaking=a.speech!=null&&!a.speech.isEmpty()
+        &&now-a.speechTime<90000;
+    if(!speaking&&(a.status==null||a.status.isEmpty())) return;
+    String raw=speaking?("→ "+a.speechTo+": "+a.speech):a.status;
+    if(raw.length()>140) raw=raw.substring(0,137)+"...";
+    String text=raw.startsWith("!")?raw.substring(1).trim():raw;
     if(text.isEmpty()) return;
     long born=statusBorn.getOrDefault(a.id,now);
     float age=(now-born)/1000f;

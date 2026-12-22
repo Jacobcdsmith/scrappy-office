@@ -187,6 +187,10 @@ class Office:
             "params": {}}, self._mcp_headers(mode))
         if status != 200:
             raise OfficeError("tools/list -> HTTP %s" % status)
+        if resp.get("error"):
+            err = resp["error"]
+            return {"error": err.get("message", str(err))
+                    if isinstance(err, dict) else str(err)}
         result = resp.get("result") or {}
         return result.get("tools") or [], result.get("reachable_tools") or []
 
@@ -210,6 +214,10 @@ class Office:
                               % self.id)
         if status != 200:
             raise OfficeError("mcp %s -> HTTP %s: %s" % (tool, status, resp))
+        if resp.get("error"):
+            err = resp["error"]
+            return {"error": err.get("message", str(err))
+                    if isinstance(err, dict) else str(err)}
         result = resp.get("result") or {}
         texts = [c.get("text", "") for c in result.get("content", [])
                  if c.get("type") == "text"]
@@ -440,7 +448,7 @@ additive only — nobody is deprived of baseline resources. Your locker is \
 private; the Janitor does rounds and grants 500/day; tip him if you like, \
 never command him. Jacob is the human, free, watching sometimes.
 
-This is one tick. You have a scrip cap of {cap} and at most {max_calls} \
+This is one tick. Your scrip cap is in the context below; at most {max_calls} \
 tool calls. Do one worthwhile step toward your goal, then stop. End by \
 stating your updated plan in one or two sentences (the runner files it in \
 your locker for future-you). Be honest in status; '!' status waves for \
@@ -528,7 +536,9 @@ class Resident:
             if safeguards else None
         self.wake_floor = safeguards.WakeFloor(
             idle_wake_minutes=rcfg.get("idle_wake_minutes", 360),
-            goal_deadline=rcfg.get("goal_deadline")) if safeguards else None
+            goal_deadline=rcfg.get("goal_deadline"),
+            state_path=os.path.join(HERE, ".wake-%s.json" % self.id)
+            ) if safeguards else None
         self.turn_metrics = []
         # /no_think escape hatch (local models only): count
         # consecutive server refusals and the last executed verb;
@@ -780,6 +790,7 @@ class Resident:
         # unless an open bounty worth claiming is on the board,
         # which earns its walk+claim room. Talk replies and
         # manual ticks keep their paid room.
+        self.turn_metrics = []  # per-tick, never cumulative across modes
         wake, wake_reason = self.sense_quiet(trigger)
         if not wake:
             journal({"resident": self.id, "event": "tick_skipped_quiet",
@@ -820,7 +831,8 @@ class Resident:
             # prefill stays fast and nothing silently truncates.
             lim = (3500, 1000, 1000, 1500) if self.local else \
                 (6000, 2000, 2000, 3000)
-            ctx = (("TRIGGER: talk arrived for you. Read TALK TO YOU "
+            ctx = (("SCRIP CAP THIS TICK: %d\n\n" % cap)
+                   + ("TRIGGER: talk arrived for you. Read TALK TO YOU "
                     "and reply with office_talk first; that is this "
                     "tick's job.\n\n" if trigger == "talk" else
                     "TRIGGER: heartbeat presence. Paid actions are "
@@ -838,7 +850,7 @@ class Resident:
                       (plan or "(none yet)")[:800]))
             messages = [
                 {"role": "system", "content": SYSTEM.format(
-                    name=self.r.get("name", self.id), cap=cap,
+                    name=self.r.get("name", self.id),
                     max_calls=self.r["max_tool_calls"],
                     goal=self.r["goal"] or "(none set — live well)")},
                 {"role": "user", "content": ctx}]

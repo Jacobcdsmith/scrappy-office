@@ -91,3 +91,6 @@ gateway/config.json
 *.swp
 *~
 Thumbs.db
+
+# Wake-floor state
+runner/.wake-*.json

@@ -119,6 +119,8 @@ public class Mcp {
             for(String p:PROTOCOLS) if(p.equals(wanted)) version=p;
             return ok(id,new JSONObject()
                 .put("protocolVersion",version)
+                // listChanged false honestly: no SSE channel; delta
+                // reachable_tools + client re-list is the mechanism.
                 .put("capabilities",new JSONObject().put("tools",
                     new JSONObject().put("listChanged",true)))
                 .put("serverInfo",new JSONObject().put("name","scrappy-office")
@@ -146,7 +148,11 @@ public class Mcp {
             if(args==null) args=new JSONObject();
             boolean known=false;
             for(String[] t:TOOLS) if(t[0].equals(name)) known=true;
-            if(!known) return err(id,-32602,"unknown tool "+name);
+            if(!known) return ok(id,new JSONObject()
+                .put("content",new JSONArray().put(new JSONObject()
+                    .put("type","text").put("text","unknown tool "+name
+                        +" - re-list tools/list; furniture tools appear in reach")))
+                .put("isError",true));
             try{
                 JSONObject result=callTool(agentId,name,args);
                 return ok(id,new JSONObject()

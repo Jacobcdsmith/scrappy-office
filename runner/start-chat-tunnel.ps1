@@ -1,4 +1,8 @@
-# Start the Chat MCP tunnel: OAuth door + path-restricted proxy + cloudflared quick tunnel.
+# Start the Scrappy Office MCP tunnel: multi-identity OAuth door
+# (Chat + Claude + Gemini, identity bound by redirect family;
+# see docs/CLAUDE-MOVE-IN.md and docs/GEMINI-MOVE-IN.md) +
+# path-restricted proxy + cloudflared quick tunnel.
+# Filename kept for logon-autostart compatibility.
 # Quick-tunnel URL changes on every restart; current URL lands in
 # tunnel-url.txt next to this script. Named-tunnel upgrade: create a
 # tunnel in Cloudflare Zero Trust, route a hostname (e.g.

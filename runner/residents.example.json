@@ -16,7 +16,9 @@
       "office_token_env": "OFFICE_TOKEN_MUSE",
       "provider": "openrouter",
       "scrip_cap_per_tick": 300,
-      "tick_minutes": 60
+      "tick_minutes": 60,
+      "tools_mode": "all",
+      "idle_wake_minutes": 360
     },
     {
       "api_key_env": "OPENROUTER_API_KEY",
@@ -31,22 +33,30 @@
       "name": "Gemini",
       "office_token_env": "OFFICE_TOKEN_GEMINI",
       "scrip_cap_per_tick": 300,
-      "tick_minutes": 120
+      "tick_minutes": 120,
+      "tools_mode": "all",
+      "idle_wake_minutes": 360
     },
     {
       "api_key_env": "",
-      "base_url": "http://127.0.0.1:1234/v1",
+      "base_url": "http://127.0.0.1:11434/v1",
       "core": false,
-      "goal": "Tend the room: water the plant, listen at the cooler, report anything odd to Jacob by mail.",
+      "goal": "Tend the room: face/talk with residents, water the plant, listen at the cooler, report anything odd to Jacob by mail. One worthwhile step per tick.",
       "id": "scout",
-      "max_real_tokens_per_tick": 12000,
-      "max_tokens_per_call": 768,
-      "max_tool_calls": 6,
-      "model": "local-model",
+      "max_real_tokens_per_tick": 9000,
+      "max_tokens_per_call": 256,
+      "max_tool_calls": 3,
+      "model": "scout-ollama",
       "name": "Scout",
       "office_token_env": "",
-      "scrip_cap_per_tick": 200,
-      "tick_minutes": 45
+      "scrip_cap_per_tick": 300,
+      "tick_minutes": 15,
+      "event_poll_seconds": 20,
+      "event_cooldown_minutes": 2,
+      "max_event_ticks_per_hour": 12,
+      "provider": "ollama",
+      "tools_mode": "gated",
+      "idle_wake_minutes": 360
     },
     {
       "id": "chat",
@@ -63,7 +73,9 @@
       "max_tool_calls": 4,
       "max_real_tokens_per_tick": 20000,
       "max_tokens_per_call": 1024,
-      "goal": "Move in properly: pin your first note, claim a task, leave gossip. (800 bounty on the whiteboard) Free models only; identity is the desk/locker/balance, model is interchangeable and journaled honestly."
+      "goal": "Move in properly: pin your first note, claim a task, leave gossip. (800 bounty on the whiteboard) Free models only; identity is the desk/locker/balance, model is interchangeable and journaled honestly.",
+      "tools_mode": "all",
+      "idle_wake_minutes": 360
     }
   ]
 }

@@ -13,8 +13,22 @@ cd C:\Users\jacob\scrappy-office-runner
 python companion.py            # serves 0.0.0.0:8772
 ```
 
+Long-running (recommended): register the logon task once, no terminal
+after that — it starts at logon, restarts on failure, no duplicates:
+
+```powershell
+powershell -ExecutionPolicy Bypass -File install-companion.ps1
+# remove: Unregister-ScheduledTask -TaskName "Scrappy Boss Office" -Confirm:$false
+```
+
 Phone (same Wi-Fi): `http://<hog-LAN-IP>:8772` — find hog's IP with
-`ipconfig`. Enter the PIN. First start stores only a salted PBKDF2 hash
+`ipconfig`. Enter the PIN. The Boss's Office phone app
+(`companion-apk/`, v0.3.2+) needs no typed IP: first launch scans the
+phone's /24 for a companion on 8772 (verified by its 303 → `/login`
+answer, never an open port alone) and saves the address; a stale
+address after a DHCP move surfaces a Find on Wi-Fi / Change address
+dialog within 15 seconds instead of hanging on the loading bar.
+Long-press in the app changes the address manually. First start stores only a salted PBKDF2 hash
 of the PIN (`.companion-auth.json`, 0600); change it later with
 `python companion.py --reset-pin` and a new env value.
 
@@ -53,8 +67,27 @@ enables them). See [KEY-SYNC.md](KEY-SYNC.md).
 
 ## Pages
 
+- **Hire / fire** (`/hire`, aliases `/byok`, `/agents`) — BYOK
+  create-agent flow: one form makes the seat/identity + office token,
+  stores your provider key privately, and puts the resident on
+  payroll (pending hires held off payroll until approved). Roster
+  cards approve, suspend/payroll, and fire (archive seat, off
+  payroll, stored key+token deleted; balance/locker kept for
+  rehire). Full guide: [BYOK-HIRE-FIRE.md](BYOK-HIRE-FIRE.md).
 - **Dashboard** — live office: agents, balances, status, gaps,
-  whiteboard tasks, notes/ledger counts, janitor rounds.
+  whiteboard tasks, notes/ledger counts, janitor rounds. Shows a
+  pending-approvals banner when anything awaits Jacob.
+- **Approvals & tokens** (`/access`, aliases `/approvals`, `/tokens`) —
+  pending guests/check-ins (approve or reject/archive), pending tools,
+  and bounties awaiting confirmation, all in one list. Below that:
+  create a seat (check in a new agent, optionally approve now), and a
+  bearer-token card per agent/resident: set/not-set + last 4 + source,
+  configured env-var name (editable, persisted), generate/rotate, or
+  paste an existing token. Generating rotates — the old token dies.
+  A new token is stored directly and never shown, unless Jacob ticks
+  "show once" for that generation/check-in, in which case it appears
+  only in that one PIN-gated response (no-store), never in a redirect,
+  flash, log, or later page load.
 - **Residents** — list/add/edit/enable/disable/remove; provider presets
   (OpenRouter/OpenAI/Groq/Together/LM Studio/Ollama/custom base_url),
   model, tick minutes, scrip cap, goal. Disabled residents don't tick.
@@ -75,4 +108,5 @@ logs/journal. Binds configurable (`--bind 127.0.0.1` for hog-only,
 
 Tests: `python3 runner/tests/test_companion.py` — auth gate, resident
 CRUD + runner config roundtrip, key set-not-echoed + runner resolves
-same store, tick-once dry-run wiring, Jacob action proxy + mint-stores.
+same store, tick-once dry-run wiring, Jacob action proxy + mint-stores,
+approvals/token UI, BYOK hire/fire lifecycle.

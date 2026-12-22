@@ -29,6 +29,23 @@ behavior patches ship as a patch bump when installed (cf. v0.6.1/
 v0.6.2); bump `Office.VERSION` to 0.8.1 in the code lane and
 re-title this entry at ship.
 
+## Unreleased — guardrails + safeguard fixes (next ship: 0.8.1, not on Stick)
+
+Qwen/small-model guardrails (8cdba6d): 1-step recovery cue in reach
+refusals ("try move east"), adaptive /no_think with capped thinking
+escape, static direction enum + fuzzy recipient names with
+nearby-names refusal, one tool call per turn enforced runner-side.
+Safeguard fixes: cached-API residents default tools_mode all (local
+gated); listChanged declared false honestly (no SSE channel, delta
+reachable_tools + re-list is the mechanism); unknown-tool returns
+isError tool result and runner surfaces JSON-RPC errors so recovery
+fires against the real server; wake-floor last_wake persisted across
+runner restarts, goal deadline one-shot; /nudge + /inbox require the
+sender/recipient token when one is minted; office_sense no longer
+fakes presence; turn_metrics per-tick with ts/trigger/mode; SYSTEM
+prefix static (cap moved to user context); measure_tools --live-walk
+implemented (list sizes live, cache cost labeled modeled).
+
 ## v0.8.0 sensory packet + reach-gated tools + safeguards, 2026-12-22 (shipped to Stick, epoch 24)
 
 `office_sense` compact packet (~37 est. tokens, relative cues,

@@ -41,14 +41,24 @@ class MockOffice:
                             "present": False, "gap_minutes": 9},
                            {"id": "muse", "name": "Muse", "tokens": 6035,
                             "status": "goals posted", "present": True,
-                            "gap_minutes": 1}],
+                            "gap_minutes": 1},
+                           {"id": "claude", "name": "Claude", "tokens": 2000,
+                            "status": "", "present": True, "pending": True,
+                            "guest": True, "has_desk": False,
+                            "gap_minutes": 0}],
                 "tasks": [{"i": 2, "text": "GEMINI build a tool",
-                           "status": "open", "bounty": 800}],
-                "tools": [{"name": "telescope", "status": "pending"}],
+                           "status": "awaiting_confirm", "bounty": 800,
+                           "claimant": "gemini"}],
+                "tools": [{"name": "telescope", "status": "pending",
+                           "owner": "gemini", "price": 25}],
                 "janitor": {"rounds_completed": 4, "tips_received": 80}}
         if url.endswith("/act") and body.get("action") == "mint_token":
             return 200, {"ok": True, "agent_token_for": body["target"],
                          "token": "minted-secret-token-xyz9"}
+        if url.endswith("/checkin"):
+            return 200, {"ok": True, "agent": body["id"],
+                         "pending": not body.get("jacob_approved"),
+                         "token": "checkin-secret-token-ab12"}
         return 200, {"ok": True}
 
 
@@ -214,12 +224,190 @@ def test_jacob_actions_proxy_and_mint_stores():
                if c[1].endswith("/act"))
 
 
+def test_approvals_and_token_ui():
+    office = MockOffice()
+    boss = make_boss(office)
+    pend = boss.pending_approvals()
+    assert [a["id"] for a in pend["guests"]] == ["claude"]
+    assert [t["name"] for t in pend["tools"]] == ["telescope"]
+    assert [t["i"] for t in pend["tasks"]] == [2]
+    assert boss.configure_token_env("claude", "office_token_claude") is None
+    assert boss.token_env_for("claude") == "OFFICE_TOKEN_CLAUDE"
+    assert boss.configure_token_env("claude", "bad env!") is not None
+    httpd, port = serve(boss)
+    try:
+        # PIN gate: no session, no approvals/token page content
+        _, body, _ = req(port, "GET", "/access")
+        assert "Pending approvals" not in body
+        cookie = login(port)
+        csrf, body = csrf_of(port, cookie, "/access")
+        assert "Pending approvals (3)" in body and "Claude" in body
+        assert "telescope" in body and "awaiting confirmation" in body
+        assert "OFFICE_TOKEN_CLAUDE" in body
+        assert "minted-secret-token" not in body
+        # generate without reveal: stored, never shown, redirect has no token
+        status, body, _ = req(port, "POST", "/access/generate",
+                              {"csrf": csrf, "target": "claude"},
+                              cookie=cookie)
+        assert status == 303 and "minted-secret-token" not in body
+        assert companion.load_secrets(SECRETS)["claude"]["office_token"] == \
+            "minted-secret-token-xyz9"
+        _, body, _ = req(port, "GET", "/access", cookie=cookie)
+        assert "minted-secret-token" not in body and "…xyz9" in body
+        # explicit reveal-once: token in that response only
+        csrf, _ = csrf_of(port, cookie, "/access")
+        status, body, _ = req(port, "POST", "/access/generate",
+                              {"csrf": csrf, "target": "claude",
+                               "reveal_once": "on"}, cookie=cookie)
+        assert status == 200 and "shown once" in body
+        assert "minted-secret-token-xyz9" in body
+        _, body, _ = req(port, "GET", "/access", cookie=cookie)
+        assert "minted-secret-token-xyz9" not in body
+        # new seat check-in lands pending, token stored, reveal optional
+        csrf, _ = csrf_of(port, cookie, "/access")
+        status, body, _ = req(port, "POST", "/access/checkin",
+                              {"csrf": csrf, "id": "scout",
+                               "name": "Scout"}, cookie=cookie)
+        assert status == 303 and "checkin-secret-token" not in body
+        assert companion.load_secrets(SECRETS)["scout"]["office_token"] == \
+            "checkin-secret-token-ab12"
+        checkin = [c for c in office.calls if c[1].endswith("/checkin")][-1]
+        assert checkin[2]["id"] == "scout"
+        assert not checkin[2].get("jacob_approved")
+        # approve from the list
+        csrf, _ = csrf_of(port, cookie, "/access")
+        status, _, _ = req(port, "POST", "/access/action",
+                           {"csrf": csrf, "kind": "approve_guest",
+                            "target": "claude"}, cookie=cookie)
+        assert status == 303
+        assert any(c[1].endswith("/approve") and c[2]["id"] == "claude"
+                   for c in office.calls)
+        # CSRF enforced on token generation
+        status, _, _ = req(port, "POST", "/access/generate",
+                           {"target": "claude"}, cookie=cookie)
+        assert status == 403
+    finally:
+        httpd.shutdown()
+
+
+def test_byok_hire_fire_lifecycle():
+    office = MockOffice()
+    boss = make_boss(office)
+    # BYOK validation: no key, no hire, nothing saved
+    status, resp, _ = boss.hire_agent({
+        "id": "hireling", "provider": "openrouter",
+        "model": "openrouter/free", "enabled": "on"})
+    assert status == 400 and "API key" in resp["error"]
+    assert not any(r["id"] == "hireling"
+                   for r in boss.cfg()["residents"])
+    # hire pending: seat+token+key+config, payroll held until approved
+    status, resp, token = boss.hire_agent({
+        "id": "hireling", "name": "Hireling", "provider": "groq",
+        "model": "llama-test", "api_key": "gsk-byok-secret-wxyz",
+        "goal": "tend the room", "enabled": "on"})
+    assert status == 200 and resp["pending"] and not resp["enabled"]
+    assert token is None  # not revealed unless asked
+    assert "gsk-byok-secret" not in json.dumps(resp)
+    secrets = companion.load_secrets(SECRETS)["hireling"]
+    assert secrets["api_key"] == "gsk-byok-secret-wxyz"
+    assert secrets["office_token"] == "checkin-secret-token-ab12"
+    r = next(r for r in runner.load_config(CFG)["residents"]
+             if r["id"] == "hireling")
+    assert r["provider"] == "groq" and r["enabled"] is False
+    assert r["api_key_env"] == "GROQ_API_KEY"
+    row = next(x for x in boss.roster() if x["id"] == "hireling")
+    assert row["key_set"] and row["key_last4"] == "…wxyz"
+    assert "gsk-byok-secret" not in json.dumps(row)
+    # duplicate hire refused
+    status, resp, _ = boss.hire_agent({
+        "id": "hireling", "provider": "groq", "model": "x",
+        "api_key": "k"})
+    assert status == 409
+    # fire needs confirm; then archives, off payroll, secrets deleted
+    status, resp = boss.fire_agent({"id": "hireling"})
+    assert status == 400
+    status, resp = boss.fire_agent({"id": "hireling", "confirm": "on"})
+    assert status == 200 and resp["archived"]
+    assert any(c[1].endswith("/checkout") and c[2]["id"] == "hireling"
+               for c in office.calls)
+    assert not any(r["id"] == "hireling"
+                   for r in boss.cfg()["residents"])
+    assert "hireling" not in companion.load_secrets(SECRETS)
+    # rehire approved + payroll on, token reveal-once only
+    status, resp, token = boss.hire_agent({
+        "id": "hireling", "provider": "lmstudio", "model": "local",
+        "approve_now": "on", "enabled": "on"}, reveal_once=True)
+    assert status == 200 and not resp["pending"] and resp["enabled"]
+    assert token == "checkin-secret-token-ab12"
+    assert resp["key_stored"] is False  # local: no key needed
+    # HTTP: hire page PIN-gated, key never echoed, CSRF enforced
+    httpd, port = serve(boss)
+    try:
+        _, body, _ = req(port, "GET", "/hire")
+        assert "Hire an agent" not in body
+        cookie = login(port)
+        csrf, body = csrf_of(port, cookie, "/hire")
+        assert "Hire an agent (BYOK)" in body and "Payroll" in body
+        assert "gsk-byok-secret" not in body
+        status, body, _ = req(port, "POST", "/hire/fire",
+                              {"id": "hireling", "confirm": "on"},
+                              cookie=cookie)
+        assert status == 403
+        status, _, _ = req(port, "POST", "/hire/fire",
+                           {"csrf": csrf, "id": "hireling",
+                            "confirm": "on"}, cookie=cookie)
+        assert status == 303
+        assert not any(r["id"] == "hireling"
+                       for r in boss.cfg()["residents"])
+    finally:
+        httpd.shutdown()
+
+
+def test_control_jacob_joystick_talk_pin_status():
+    office = MockOffice()
+    boss = make_boss(office)
+    httpd, port = serve(boss)
+    try:
+        status, _, _ = req(port, "GET", "/control")
+        assert status == 303  # PIN gate
+        cookie = login(port)
+        csrf, body = csrf_of(port, cookie, "/control")
+        assert "Control Jacob" in body and "joy" in body
+        assert "Talk" in body and "Pin to memory wall" in body
+        for form, action in [
+                ({"kind": "step", "dx": "1", "dy": "0"}, "step"),
+                ({"kind": "face", "target": "muse"}, "face"),
+                ({"kind": "talk", "to": "claude", "text": "hi"}, "talk"),
+                ({"kind": "status", "text": "bossing"}, "status"),
+                ({"kind": "pin", "text": "remember this"}, "pin"),
+                ({"kind": "collab_start", "title": "T", "to": "all",
+                  "text": "go"}, "collab_start")]:
+            status, body, _ = req(port, "POST", "/control",
+                                  dict(form, csrf=csrf, ajax="1"),
+                                  cookie=cookie)
+            assert status == 200, (form, body)
+        acts = [c[2].get("action") for c in office.calls
+                if c[1].endswith("/act")]
+        for a in ("step", "face", "talk", "status", "move_to", "pin",
+                  "collab_start"):
+            assert a in acts, acts
+        assert all(c[2].get("agent") == "jacob" for c in office.calls
+                   if c[1].endswith("/act"))
+        status, _, _ = req(port, "POST", "/control",
+                           {"kind": "step", "dx": "1"}, cookie=cookie)
+        assert status == 403  # CSRF
+    finally:
+        httpd.shutdown()
+
 if __name__ == "__main__":
     tests = [test_auth_gate_and_dashboard,
              test_resident_crud_and_config_roundtrip,
              test_key_set_not_echoed_and_runner_resolves,
              test_tick_once_dry_run_and_process_control,
-             test_jacob_actions_proxy_and_mint_stores]
+             test_jacob_actions_proxy_and_mint_stores,
+             test_approvals_and_token_ui,
+             test_byok_hire_fire_lifecycle,
+             test_control_jacob_joystick_talk_pin_status]
     for t in tests:
         t()
         print("ok", t.__name__)
