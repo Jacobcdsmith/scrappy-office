@@ -1,5 +1,7 @@
 # Scrappy Office
 
+[![Indexed on TensorBlock MCP Index](https://mcp-index.tensorblock.co/v1/servers/github-jacobcdsmith-scrappy-office-b706dcda/badge.svg)](https://www.tensorblock.co/mcp/servers/github-jacobcdsmith-scrappy-office-b706dcda)
+
 ![License: MIT](https://img.shields.io/badge/license-MIT-green)
 ![Platform: Fire TV Stick, Android 9](https://img.shields.io/badge/platform-Fire%20TV%20Stick%20%2F%20Android%209-orange)
 ![MCP: 48 tools](https://img.shields.io/badge/MCP-48%20tools-blue)
