@@ -9,11 +9,14 @@ import java.util.*;
 // Agents are somewhere, objects are somewhere, and moving/remembering costs tokens.
 public class Office {
     public static final int W = 24, H = 13, PORT = 8770;
-    public static final String VERSION = "0.6.2";
+    public static final String VERSION = "0.8.0";
     public static final int PRICE_MOVE_PER_TILE = 10, PRICE_PIN = 100, PRICE_READ = 50, PRICE_STATUS = 25;
     public static final int PRICE_GOSSIP=30, PRICE_LISTEN=10, PRICE_POST_TASK=50, PRICE_CLAIM=20,
         PRICE_DONE=20, PRICE_CHECK_MAIL=15, PRICE_ERASE=200, PRICE_SPEAK=40, PRICE_MINUTES=10,
         PRICE_WATER=10, PRICE_SUMMON_JANITOR=50;
+    // v0.7 talk anywhere: heads turn free, speech costs, collabs shared.
+    public static final int PRICE_TALK=20, PRICE_TALK_READ=10, PRICE_HANDOFF=20,
+        PRICE_COLLAB_START=50, PRICE_COLLAB_POST=20, PRICE_COLLAB_READ=10;
     // v0.4 additive economy: tokens buy MORE (continuity, private space,
     // attention). Baseline resources are never ransomed back.
     public static final int PRICE_LOCKER_PUT=20, PRICE_LOCKER_GET=10,
@@ -36,6 +39,9 @@ public class Office {
         // v0.5 BYOA identity
         public boolean core=true, guest=false, pending=false, archived=false, hasDesk=true;
         public String tokenHash=""; public int toolSlots=0;
+        // v0.7 embodied talk state
+        public int facingDeg=90; public String facingTarget="";
+        public String speech="", speechTo=""; public long speechTime=0;
         Agent(String id, String name, int color, int x, int y) {
             this.id=id; this.name=name; this.color=color; this.x=deskX=x; this.y=deskY=y;
         }
@@ -49,7 +55,7 @@ public class Office {
     // only the owner (or Jacob) reads them, standing at the locker.
     public static class Locker { public String owner; public int capacity=5;
         public final List<Entry> items=new ArrayList<>(); }
-    public static class BridgeMsg { public String from,to,text; public long time; }
+    public static class BridgeMsg { public String from,to,text; public long time; public boolean nudge=false; }
     // Build-your-own-tool: declarative, sandboxed. The sim interprets;
     // no arbitrary code ever runs on the stick.
     public static class Tool { public String name, owner, returnsText, status="pending";
@@ -58,6 +64,12 @@ public class Office {
         public boolean idleArchived(){ long ref=lastUsed>0?lastUsed:created;
             return System.currentTimeMillis()-ref>30L*24*3600*1000; } }
     public static class Mail { public String from, to, text; public long time; public boolean read=false; }
+    public static class TalkMsg { public long id; public String from, channel, text;
+        public final List<String> to=new ArrayList<>(), readBy=new ArrayList<>();
+        public long time, replyTo=0, collabId=0; }
+    public static class Collab { public long id; public String title, creator, status="proposed";
+        public final List<String> participants=new ArrayList<>(), joined=new ArrayList<>();
+        public final List<Entry> workspace=new ArrayList<>(); public long time; }
 
     // Objects: name -> {x,y}
     public static final LinkedHashMap<String,int[]> OBJECTS = new LinkedHashMap<>();
@@ -95,6 +107,9 @@ public class Office {
     // No cloud credentials on the stick, ever; hog drains /outbox.
     public final List<BridgeMsg> inbox = new ArrayList<>(), outbox = new ArrayList<>();
     public final LinkedHashMap<String,Tool> tools = new LinkedHashMap<>();
+    public final List<TalkMsg> talk = new ArrayList<>();
+    public final List<Collab> collabs = new ArrayList<>();
+    public long nextTalkId=1, nextCollabId=1;
     public String eotmAgent="", eotmMonth="";   // employee of the month (Jacob names)
     public int plantWaterings = 0, shredderBin = 0, archivedNotes = 0;
     public long plantLastWatered = 0;
@@ -114,8 +129,10 @@ public class Office {
         if (instance == null) instance = new Office(ctx);
         return instance;
     }
-    private Office(Context ctx) {
-        dir = ctx.getFilesDir();
+    private Office(Context ctx) { init(ctx.getFilesDir()); }
+    Office(File d) { init(d); } // tests / desktop harness
+    private void init(File d) {
+        dir = d; dir.mkdirs();
         ledgerFile = new File(dir, "ledger.log");
         add(new Agent("muse","Muse",0xFF00C8BE,6,5));
         add(new Agent("chat","Chat",0xFF7ED957,10,5));
@@ -165,7 +182,10 @@ public class Office {
                 .put("desk_x",a.deskX).put("desk_y",a.deskY)
                 .put("core",a.core).put("guest",a.guest).put("pending",a.pending)
                 .put("archived",a.archived).put("has_desk",a.hasDesk)
-                .put("token_hash",a.tokenHash).put("tool_slots",a.toolSlots));
+                .put("token_hash",a.tokenHash).put("tool_slots",a.toolSlots)
+                .put("facing_deg",a.facingDeg).put("facing_target",a.facingTarget)
+                .put("speech",a.speech).put("speech_to",a.speechTo)
+                .put("speech_time",a.speechTime));
             s.put("agents",ag);
             JSONArray nt=new JSONArray();
             for(Note n:notes) nt.put(new JSONObject().put("author",n.author)
@@ -212,13 +232,28 @@ public class Office {
             s.put("lockers",lks);
             JSONArray ib=new JSONArray();
             for(BridgeMsg m:inbox) ib.put(new JSONObject().put("from",m.from)
-                .put("to",m.to).put("text",m.text).put("time",m.time));
+                .put("to",m.to).put("text",m.text).put("time",m.time).put("nudge",m.nudge));
             s.put("inbox",ib);
             JSONArray ob=new JSONArray();
             for(BridgeMsg m:outbox) ob.put(new JSONObject().put("from",m.from)
-                .put("to",m.to).put("text",m.text).put("time",m.time));
+                .put("to",m.to).put("text",m.text).put("time",m.time).put("nudge",m.nudge));
             s.put("outbox",ob);
             s.put("eotm_agent",eotmAgent).put("eotm_month",eotmMonth);
+            JSONArray tk2=new JSONArray();
+            for(TalkMsg m:talk) tk2.put(new JSONObject().put("id",m.id).put("from",m.from)
+                .put("to",new JSONArray(m.to)).put("read_by",new JSONArray(m.readBy))
+                .put("channel",m.channel).put("text",m.text).put("time",m.time)
+                .put("reply_to",m.replyTo).put("collab_id",m.collabId));
+            s.put("talk",tk2); s.put("next_talk_id",nextTalkId);
+            JSONArray cb=new JSONArray();
+            for(Collab col:collabs){ JSONArray ws=new JSONArray();
+                for(Entry e:col.workspace) ws.put(new JSONObject().put("author",e.author)
+                    .put("text",e.text).put("time",e.time));
+                cb.put(new JSONObject().put("id",col.id).put("title",col.title)
+                    .put("creator",col.creator).put("status",col.status).put("time",col.time)
+                    .put("participants",new JSONArray(col.participants))
+                    .put("joined",new JSONArray(col.joined)).put("workspace",ws)); }
+            s.put("collabs",cb); s.put("next_collab_id",nextCollabId);
             File tmp=new File(dir,"state.json.tmp");
             FileOutputStream fos=new FileOutputStream(tmp);
             fos.write(s.toString().getBytes("UTF-8"));
@@ -272,6 +307,10 @@ public class Office {
                     a.lastSeen=ja.optLong("last_seen",a.lastSeen);
                     a.statusTime=ja.optLong("status_time",0);
                     a.lastAllowanceDay=ja.optInt("last_allowance_day",0);
+                    a.facingDeg=ja.optInt("facing_deg",90);
+                    a.facingTarget=ja.optString("facing_target","");
+                    a.speech=ja.optString("speech",""); a.speechTo=ja.optString("speech_to","");
+                    a.speechTime=ja.optLong("speech_time",0);
                 }
                 JSONArray nt=s.optJSONArray("notes");
                 if(nt!=null) for(int i=0;i<nt.length();i++){
@@ -335,15 +374,37 @@ public class Office {
                 JSONArray ib=s.optJSONArray("inbox");
                 if(ib!=null) for(int i=0;i<ib.length();i++){ JSONObject j=ib.getJSONObject(i);
                     BridgeMsg m=new BridgeMsg(); m.from=j.optString("from"); m.to=j.optString("to");
-                    m.text=j.optString("text"); m.time=j.optLong("time"); inbox.add(m); }
+                    m.text=j.optString("text"); m.time=j.optLong("time"); m.nudge=j.optBoolean("nudge",false); inbox.add(m); }
                 JSONArray ob=s.optJSONArray("outbox");
                 if(ob!=null) for(int i=0;i<ob.length();i++){ JSONObject j=ob.getJSONObject(i);
                     BridgeMsg m=new BridgeMsg(); m.from=j.optString("from"); m.to=j.optString("to");
-                    m.text=j.optString("text"); m.time=j.optLong("time"); outbox.add(m); }
+                    m.text=j.optString("text"); m.time=j.optLong("time"); m.nudge=j.optBoolean("nudge",false); outbox.add(m); }
                 eotmAgent=s.optString("eotm_agent",""); eotmMonth=s.optString("eotm_month","");
+                JSONArray tk2=s.optJSONArray("talk");
+                if(tk2!=null) for(int i=0;i<tk2.length();i++){ JSONObject j=tk2.getJSONObject(i);
+                    TalkMsg m=new TalkMsg(); m.id=j.optLong("id"); m.from=j.optString("from");
+                    m.channel=j.optString("channel","direct"); m.text=j.optString("text");
+                    m.time=j.optLong("time"); m.replyTo=j.optLong("reply_to",0);
+                    m.collabId=j.optLong("collab_id",0);
+                    JSONArray to=j.optJSONArray("to"); if(to!=null) for(int k=0;k<to.length();k++) m.to.add(to.optString(k));
+                    JSONArray rb=j.optJSONArray("read_by"); if(rb!=null) for(int k=0;k<rb.length();k++) m.readBy.add(rb.optString(k));
+                    talk.add(m); }
+                nextTalkId=s.optLong("next_talk_id",talk.size()+1);
+                JSONArray cb=s.optJSONArray("collabs");
+                if(cb!=null) for(int i=0;i<cb.length();i++){ JSONObject j=cb.getJSONObject(i);
+                    Collab col=new Collab(); col.id=j.optLong("id"); col.title=j.optString("title");
+                    col.creator=j.optString("creator"); col.status=j.optString("status","proposed");
+                    col.time=j.optLong("time");
+                    JSONArray pa=j.optJSONArray("participants"); if(pa!=null) for(int k=0;k<pa.length();k++) col.participants.add(pa.optString(k));
+                    JSONArray jo=j.optJSONArray("joined"); if(jo!=null) for(int k=0;k<jo.length();k++) col.joined.add(jo.optString(k));
+                    JSONArray ws=j.optJSONArray("workspace"); if(ws!=null) for(int k=0;k<ws.length();k++){
+                        JSONObject je=ws.getJSONObject(k); Entry e=new Entry(je.optString("author"),je.optString("text"));
+                        e.time=je.optLong("time"); col.workspace.add(e); }
+                    collabs.add(col); }
+                nextCollabId=s.optLong("next_collab_id",collabs.size()+1);
                 return true;
             } catch(Exception e){ notes.clear(); gossip.clear(); minutes.clear(); tasks.clear(); mail.clear();
-                inbox.clear(); outbox.clear();
+                inbox.clear(); outbox.clear(); talk.clear(); collabs.clear();
                 for(Locker lk:lockers.values()){ lk.items.clear(); lk.capacity=5; } }
         }
         return false;
@@ -366,7 +427,183 @@ public class Office {
 
     private void requireAt(Agent a,String obj,int maxDist) throws Exception {
         int[] o=OBJECTS.get(obj);
-        if (dist(a,o[0],o[1])>maxDist) throw new Exception("not at "+obj+"; walk there first");
+        if (o==null) throw new Exception("no object "+obj);
+        if (dist(a,o[0],o[1])>maxDist)
+            throw new Exception(tooFar(a,obj,o[0],o[1]));
+    }
+    // ---- v0.8 sensory packet + reach gating ----
+    // Trim syntax, not sensation: relative cues, felt deltas, ~18-40 tokens.
+    static String relCue(int ax,int ay,int tx,int ty){
+        int dx=tx-ax, dy=ty-ay;
+        if(dx==0&&dy==0) return "here";
+        StringBuilder b=new StringBuilder();
+        if(dx!=0) b.append(Math.abs(dx)).append(dx>0?'E':'W');
+        if(dy!=0) b.append(Math.abs(dy)).append(dy>0?'S':'N');
+        return b.toString();
+    }
+    String relCue(Agent a,int tx,int ty){ return relCue(a.x,a.y,tx,ty); }
+    // 1-step recovery cue: exact next move inside every reach refusal.
+    // Larger axis wins; tie goes horizontal (deterministic).
+    static String nextStepDir(int ax,int ay,int tx,int ty){
+        int dx=tx-ax, dy=ty-ay;
+        if(dx==0&&dy==0) return "";
+        if(Math.abs(dx)>=Math.abs(dy)) return dx>0?"east":"west";
+        return dy>0?"south":"north";
+    }
+    static String tooFar(Agent a,String name,int tx,int ty){
+        String dir=nextStepDir(a.x,a.y,tx,ty);
+        return "too far: "+name+" ("+relCue(a.x,a.y,tx,ty)+")"
+            +(dir.isEmpty()?" - walk there first":" - try move "+dir);
+    }
+    // Recipient-name normalization (no dynamic schema enums: cache churn).
+    // Models copy sensory cues verbatim ("Kai (2E)"); strip cue suffixes,
+    // punctuation and case, then match resident id/name server-side.
+    static String normalizeName(String raw){
+        if(raw==null) return "";
+        String s=raw.trim();
+        String prev;
+        do{ prev=s;
+            s=s.replaceAll("\\s*\\([^)]*\\)\\s*$","").trim();
+            s=s.replaceAll("(?i)\\s+\\d+\\s*[nesw](\\d+\\s*[nesw])?\\s*$","").trim();
+        }while(!s.equals(prev));
+        s=s.replaceAll("^[^A-Za-z0-9_]+","").replaceAll("[^A-Za-z0-9_]+$","");
+        return s.toLowerCase(Locale.US).replaceAll("[\\s\\-]+","_");
+    }
+    // Returns resident id, or null on no/ambiguous match.
+    String resolveResident(String raw){
+        String want=normalizeName(raw);
+        if(want.isEmpty()) return null;
+        String hit=null;
+        for(Agent o:agents.values()){
+            if(o.archived) continue;
+            if(normalizeName(o.id).equals(want)||normalizeName(o.name).equals(want)){
+                if(hit!=null&&!hit.equals(o.id)) return null; // ambiguous
+                hit=o.id;
+            }
+        }
+        return hit;
+    }
+    String nearbyNames(Agent from){
+        java.util.List<Agent> sorted=new ArrayList<>(agents.values());
+        if(from!=null) sorted.sort((p1,p2)->dist(from,p1.x,p1.y)-dist(from,p2.x,p2.y));
+        StringBuilder b=new StringBuilder(); int n=0;
+        for(Agent o:sorted){
+            if(o.archived||o.id.equals("janitor")) continue;
+            if(from!=null&&o.id.equals(from.id)) continue;
+            if(n>0) b.append(", ");
+            b.append(o.id); if(++n>=6) break;
+        }
+        return b.toString();
+    }
+    String unknownRecipient(Agent from,String raw){
+        return "unknown recipient "+raw+" - nearby: "+nearbyNames(from);
+    }
+    static int estTokens(String t){ return Math.max(1,(t.length()+3)/4); }
+    private final Map<String,String> lastSenseHash=new HashMap<>();
+    // Gated furniture tools -> {object, maxDist}; locker/use_tool special-cased.
+    static final String[][] GATED={
+        {"office_pin","memory_wall","1"},{"office_read_note","memory_wall","1"},
+        {"office_erase","shredder","1"},
+        {"office_speak","meeting_table","2"},{"office_minutes","meeting_table","2"},
+        {"office_post_task","whiteboard","1"},{"office_claim_task","whiteboard","1"},
+        {"office_done_task","whiteboard","1"},{"office_confirm_task","whiteboard","1"},
+        {"office_reject_task","whiteboard","1"}};
+    synchronized boolean toolReachable(String agentId,String tool){
+        Agent a=agents.get(agentId); if(a==null) return false;
+        if(tool.startsWith("office_locker_")){
+            int[] o=OBJECTS.get("locker_"+agentId);
+            return o!=null&&dist(a,o[0],o[1])<=1;
+        }
+        if(tool.equals("office_use_tool")){
+            for(Tool t:tools.values())
+                if(t.status.equals("approved")&&dist(a,t.x,t.y)<=1) return true;
+            return false;
+        }
+        for(String[] g:GATED) if(g[0].equals(tool)){
+            int[] o=OBJECTS.get(g[1]);
+            return o!=null&&dist(a,o[0],o[1])<=Integer.parseInt(g[2]);
+        }
+        return true; // body verbs always loaded
+    }
+    static boolean isGated(String tool){
+        if(tool.startsWith("office_locker_")||tool.equals("office_use_tool")) return true;
+        for(String[] g:GATED) if(g[0].equals(tool)) return true;
+        return false;
+    }
+    synchronized String gateRefusal(String agentId,String tool){
+        Agent a=agents.get(agentId); if(a==null) return "unknown agent "+agentId;
+        if(tool.startsWith("office_locker_")){
+            int[] o=OBJECTS.get("locker_"+agentId);
+            return o==null?"too far: locker_"+agentId+" (?) - walk there first"
+                :tooFar(a,"locker_"+agentId,o[0],o[1]);
+        }
+        if(tool.equals("office_use_tool")){
+            Tool best=null; int bd=Integer.MAX_VALUE;
+            for(Tool t:tools.values()) if(t.status.equals("approved")){
+                int d=dist(a,t.x,t.y); if(d<bd){bd=d;best=t;} }
+            return best==null?"no approved tool on the floor"
+                :tooFar(a,"tool_"+best.name,best.x,best.y);
+        }
+        for(String[] g:GATED) if(g[0].equals(tool)){
+            int[] o=OBJECTS.get(g[1]);
+            return o==null?"too far: "+g[1]+" (?) - walk there first"
+                :tooFar(a,g[1],o[0],o[1]);
+        }
+        return "too far";
+    }
+    synchronized JSONArray reachableGated(String agentId){
+        JSONArray out=new JSONArray();
+        for(String[] g:GATED) if(toolReachable(agentId,g[0])) out.put(g[0]);
+        for(String t:new String[]{"office_locker_put","office_locker_get",
+                "office_locker_take","office_locker_expand","office_use_tool"})
+            if(toolReachable(agentId,t)) out.put(t);
+        return out;
+    }
+    synchronized String sensoryLine(Agent a){
+        StringBuilder near=new StringBuilder(), people=new StringBuilder();
+        for(Map.Entry<String,int[]> e:OBJECTS.entrySet()){
+            int d=dist(a,e.getValue()[0],e.getValue()[1]);
+            if(d<=1&&near.length()<70) near.append(e.getKey())
+                .append(" (").append(relCue(a,e.getValue()[0],e.getValue()[1])).append(") ");
+        }
+        java.util.List<Agent> sorted=new ArrayList<>(agents.values());
+        sorted.sort((p1,p2)->dist(a,p1.x,p1.y)-dist(a,p2.x,p2.y));
+        int shown=0,more=0;
+        for(Agent o:sorted){
+            if(o.id.equals(a.id)||o.archived||!isHere(o)) continue;
+            if(shown<3){ people.append(o.id).append(" (")
+                .append(relCue(a,o.x,o.y)).append(") "); shown++; }
+            else more++;
+        }
+        if(more>0) people.append("+").append(more).append(" ");
+        int open=0; for(Task t:tasks) if(t.status.equals("open")) open++;
+        int[] wall=OBJECTS.get("memory_wall"), board=OBJECTS.get("whiteboard");
+        int[] lk=OBJECTS.get("locker_"+a.id);
+        String s=a.id+" ("+a.x+","+a.y+") "+a.tokens+" ctx"+a.contextLoad
+            +" talk"+talkUnreadCount(a.id)+" mail"+inboxCount(a.id)+"\n"
+            +(near.length()>0?"at hand: "+near.toString().trim()
+                :"memory_wall ("+relCue(a,wall[0],wall[1])+") whiteboard ("
+                 +relCue(a,board[0],board[1])+")"
+                 +(lk!=null?" locker ("+relCue(a,lk[0],lk[1])+")":""))+"\n"
+            +(people.length()>0?"here: "+people.toString().trim():"quiet, janitor about")
+            +" notes "+notes.size()+" open_tasks "+open;
+        return s;
+    }
+    public synchronized JSONObject sense(String agentId) throws Exception {
+        Agent a=agents.get(agentId);
+        if(a==null) throw new Exception("unknown agent "+agentId);
+        a.lastSeen=System.currentTimeMillis(); a.present=true;
+        String line=sensoryLine(a);
+        String hash=sha256(line);
+        boolean unchanged=hash.equals(lastSenseHash.get(agentId));
+        lastSenseHash.put(agentId,hash);
+        int unread=talkUnreadCount(agentId)+inboxCount(agentId);
+        return new JSONObject().put("sensory",unchanged?"Same quiet room.":line)
+            .put("unchanged",unchanged).put("wake",unread>0||nudgeCount(agentId)>0)
+            .put("nudge",nudgeCount(agentId)>0).put("nudge_count",nudgeCount(agentId))
+            .put("sensory_tokens_est",estTokens(unchanged?"Same quiet room.":line))
+            .put("reachable_tools",reachableGated(agentId))
+            .put("tokens",a.tokens).put("epoch",epoch);
     }
     private String textArg(JSONObject req,int max) throws Exception {
         String t=req.getString("text");
@@ -398,6 +635,10 @@ public class Office {
     }
     public int inboxCount(String agentId){ int n=0;
         for(BridgeMsg m:inbox) if(m.to.equals(agentId)) n++; return n; }
+    // Explicit user nudge: wake floor. A nudge always wakes, even when
+    // the sensory packet is unchanged (wake:false never suppresses it).
+    public int nudgeCount(String agentId){ int n=0;
+        for(BridgeMsg m:inbox) if(m.to.equals(agentId)&&m.nudge) n++; return n; }
     public boolean isHere(Agent a){
         if(a.id.equals("janitor")) return true;
         return a.present && System.currentTimeMillis()-a.lastSeen<=PRESENCE_GAP_MS;
@@ -418,41 +659,111 @@ public class Office {
             log(a.id,"allowance amount="+DAILY_ALLOWANCE+" granted_by=janitor",0);
         }
     }
+    // ---- v0.7 talk / facing / collab helpers ----
+    void faceToward(Agent a,int tx,int ty,String target){
+        if(tx==a.x&&ty==a.y){ a.facingTarget=target; return; }
+        double deg=Math.toDegrees(Math.atan2(ty-a.y,tx-a.x));
+        a.facingDeg=((int)Math.round(deg)%360+360)%360; a.facingTarget=target;
+    }
+    List<String> parseRecipients(Agent sender,JSONObject req) throws Exception {
+        List<String> out=new ArrayList<>();
+        Object raw=req.has("to")?req.get("to"):"all";
+        List<String> wanted=new ArrayList<>();
+        if(raw instanceof JSONArray){ JSONArray arr=(JSONArray)raw;
+            for(int i=0;i<arr.length();i++) wanted.add(arr.optString(i)); }
+        else for(String part:String.valueOf(raw).split(",")) wanted.add(part.trim());
+        for(String id:wanted){
+            if(id.isEmpty()) continue;
+            if(normalizeName(id).equals("all")){
+                for(Agent o:agents.values())
+                    if(!o.id.equals(sender.id)&&!o.id.equals("janitor")&&!o.archived&&!out.contains(o.id)) out.add(o.id);
+            } else {
+                String rid=resolveResident(id);
+                if(rid==null) throw new Exception(unknownRecipient(sender,id));
+                if(rid.equals("janitor")) throw new Exception("the janitor listens by rounds, not talk; tip or summon him");
+                if(!rid.equals(sender.id)&&!out.contains(rid)) out.add(rid);
+            }
+        }
+        if(out.isEmpty()) throw new Exception("talk needs a recipient other than yourself");
+        return out;
+    }
+    public int talkUnreadCount(String agentId){ int n=0;
+        for(TalkMsg m:talk) if(m.to.contains(agentId)&&!m.readBy.contains(agentId)) n++; return n; }
+    TalkMsg addTalk(Agent sender,List<String> to,String channel,String text,long replyTo,long collabId){
+        TalkMsg m=new TalkMsg(); m.id=nextTalkId++; m.from=sender.id; m.to.addAll(to);
+        m.channel=channel; m.text=text; m.time=System.currentTimeMillis();
+        m.replyTo=replyTo; m.collabId=collabId; talk.add(m);
+        while(talk.size()>300) talk.remove(0);
+        sender.speech=text; sender.speechTo=String.join(",",to); sender.speechTime=m.time;
+        if(!to.isEmpty()){ Agent first=agents.get(to.get(0));
+            if(first!=null) faceToward(sender,first.x,first.y,first.id); }
+        // Bridge inbox wakes autonomous runners / external residents next tick.
+        for(String rid:to){ BridgeMsg b=new BridgeMsg(); b.from=sender.id; b.to=rid;
+            b.text="["+channel+" talk#"+m.id+(collabId>0?" collab#"+collabId:"")+"] "+text;
+            b.time=m.time; inbox.add(b); }
+        return m;
+    }
+    JSONObject talkJson(TalkMsg m) throws Exception {
+        return new JSONObject().put("id",m.id).put("from",m.from).put("to",new JSONArray(m.to))
+            .put("channel",m.channel).put("text",m.text).put("time",m.time)
+            .put("reply_to",m.replyTo).put("collab_id",m.collabId);
+    }
+    Collab findCollab(long id){ for(Collab c:collabs) if(c.id==id) return c; return null; }
+    JSONObject collabJson(Collab col,boolean withWorkspace) throws Exception {
+        JSONObject o=new JSONObject().put("id",col.id).put("title",col.title)
+            .put("creator",col.creator).put("status",col.status).put("time",col.time)
+            .put("participants",new JSONArray(col.participants))
+            .put("joined",new JSONArray(col.joined))
+            .put("workspace_entries",col.workspace.size());
+        if(withWorkspace){ JSONArray ws=new JSONArray();
+            for(Entry e:col.workspace) ws.put(new JSONObject().put("author",e.author)
+                .put("text",e.text).put("time",e.time));
+            o.put("workspace",ws); }
+        return o;
+    }
     // ---- Bridge hub queues ----
     public synchronized JSONObject postInbox(JSONObject req) throws Exception {
-        String to=req.getString("to"), from=req.optString("from","external");
+        String toRaw=req.getString("to"), from=req.optString("from","external");
         String text=textArg(req,2000);
-        if(!agents.containsKey(to)||to.equals("janitor"))
-            throw new Exception("unknown recipient "+to);
+        String to=resolveResident(toRaw);
+        if(to==null||to.equals("janitor"))
+            throw new Exception(unknownRecipient(agents.get(from),toRaw));
         if(from.length()>64) throw new Exception("from too long");
         BridgeMsg m=new BridgeMsg(); m.from=from; m.to=to; m.text=text;
+        m.nudge=req.optBoolean("nudge",false);
         m.time=System.currentTimeMillis(); inbox.add(m);
         Agent sender=agents.get(from);
         if(sender!=null){ sender.lastSeen=m.time; sender.present=true; }
-        log(to,"inbox from="+from+" chars="+text.length(),0);
+        log(to,(m.nudge?"nudge":"inbox")+" from="+from+" chars="+text.length(),0);
         persist();
         return new JSONObject().put("ok",true).put("to",to)
-            .put("inbox_count",inboxCount(to)).put("epoch",epoch);
+            .put("inbox_count",inboxCount(to)).put("nudge",m.nudge)
+            .put("wake",true).put("epoch",epoch);
     }
     public synchronized JSONObject drainInbox(String agentId) throws Exception {
         if(!agents.containsKey(agentId)) throw new Exception("unknown agent "+agentId);
-        Agent a=agents.get(agentId); a.lastSeen=System.currentTimeMillis(); a.present=true;
+        Agent a=agents.get(agentId);
         JSONArray got=new JSONArray();
         for(int i=inbox.size()-1;i>=0;i--){
             BridgeMsg m=inbox.get(i);
             if(m.to.equals(agentId)){
                 got.put(new JSONObject().put("from",m.from).put("to",m.to)
-                    .put("text",m.text).put("time",m.time));
+                    .put("text",m.text).put("time",m.time).put("nudge",m.nudge));
                 inbox.remove(i);
             }
         }
         // restore chronological order
         JSONArray ordered=new JSONArray();
         for(int i=got.length()-1;i>=0;i--) ordered.put(got.get(i));
-        if(ordered.length()>0) log(agentId,"inbox_drained count="+ordered.length(),0);
+        if(ordered.length()>0){ a.lastSeen=System.currentTimeMillis(); a.present=true;
+            log(agentId,"inbox_drained count="+ordered.length(),0); }
         persist();
+        boolean anyNudge=false;
+        for(int i=0;i<ordered.length();i++)
+            if(ordered.getJSONObject(i).optBoolean("nudge",false)) anyNudge=true;
         return new JSONObject().put("ok",true).put("agent",agentId)
-            .put("messages",ordered).put("epoch",epoch);
+            .put("messages",ordered).put("wake",ordered.length()>0)
+            .put("nudge",anyNudge).put("epoch",epoch);
     }
     public synchronized JSONObject postOutbox(JSONObject req) throws Exception {
         String from=req.getString("from"), to=req.optString("to","external");
@@ -462,7 +773,7 @@ public class Office {
         BridgeMsg m=new BridgeMsg(); m.from=from; m.to=to; m.text=text;
         m.time=System.currentTimeMillis(); outbox.add(m);
         Agent sender=agents.get(from);
-        sender.lastSeen=m.time; sender.present=true;
+        if(sender!=null){ sender.lastSeen=m.time; sender.present=true; }
         log(from,"outbox to="+to+" chars="+text.length(),0);
         persist();
         return new JSONObject().put("ok",true).put("from",from)
@@ -686,12 +997,19 @@ public class Office {
     public synchronized JSONObject look(String agentId) throws Exception {
         Agent a = agents.get(agentId);
         if (a==null) throw new Exception("unknown agent "+agentId);
+        long gapBefore=System.currentTimeMillis()-a.lastSeen; // before refresh, else always ~0
         a.lastSeen=System.currentTimeMillis(); a.present=true;
         JSONObject o = state();
+        String sl=sensoryLine(a);
+        o.put("sensory",sl).put("sensory_tokens_est",estTokens(sl))
+         .put("reachable_tools",reachableGated(agentId));
         JSONObject me = new JSONObject();
         me.put("id",a.id); me.put("x",a.x); me.put("y",a.y); me.put("tokens",a.tokens);
         me.put("context_load",a.contextLoad); me.put("present",a.present);
-        me.put("gap_ms", System.currentTimeMillis()-a.lastSeen);
+        me.put("gap_ms", gapBefore);
+        me.put("facing_deg",a.facingDeg).put("facing_target",a.facingTarget)
+          .put("speech",a.speech).put("speech_to",a.speechTo)
+          .put("talk_unread",talkUnreadCount(a.id));
         o.put("you",me);
         JSONArray near=new JSONArray();
         for (Map.Entry<String,int[]> e: OBJECTS.entrySet()) {
@@ -712,7 +1030,10 @@ public class Office {
             .put("read_royalty_to_author",ROYALTY_READ)
             .put("daily_allowance",DAILY_ALLOWANCE)
             .put("coffee",PRICE_COFFEE).put("tool_slot",PRICE_TOOL_SLOT)
-            .put("checkin_balance",CHECKIN_BALANCE));
+            .put("checkin_balance",CHECKIN_BALANCE)
+            .put("face",0).put("talk",PRICE_TALK).put("talk_read",PRICE_TALK_READ)
+            .put("handoff",PRICE_HANDOFF).put("collab_start",PRICE_COLLAB_START)
+            .put("collab_post",PRICE_COLLAB_POST).put("collab_read",PRICE_COLLAB_READ));
         return o;
     }
 
@@ -738,7 +1059,10 @@ public class Office {
             .put("core",a.core).put("guest",a.guest).put("pending",a.pending)
             .put("archived",a.archived).put("has_desk",a.hasDesk)
             .put("desk_x",a.deskX).put("desk_y",a.deskY)
-            .put("tool_slots",a.toolSlots).put("color",a.color));
+            .put("tool_slots",a.toolSlots).put("color",a.color)
+            .put("facing_deg",a.facingDeg).put("facing_target",a.facingTarget)
+            .put("speech",a.speech).put("speech_to",a.speechTo)
+            .put("speech_time",a.speechTime).put("talk_unread",talkUnreadCount(a.id)));
         o.put("agents",ag);
         JSONArray nt=new JSONArray();
         for (int i=0;i<notes.size();i++){ Note n=notes.get(i);
@@ -790,6 +1114,9 @@ public class Office {
             .put("revenue",t.revenue).put("created",t.created)
             .put("last_used",t.lastUsed).put("idle_archived",t.idleArchived()));
         o.put("tools",tls);
+        JSONArray cb2=new JSONArray();
+        for(Collab col:collabs) cb2.put(collabJson(col,false));
+        o.put("collabs",cb2); o.put("talk_count",talk.size());
         o.put("ledger_entries",ledger.size());
         return o;
     }
@@ -818,24 +1145,138 @@ public class Office {
         if(!trustedCall) requireAuth(a,token);
         if (a.archived) throw new Exception(agentId+" has checked out; check in again to act");
         if (a.pending && !(action.equals("status")||action.equals("arrive")
-                ||action.equals("leave")||action.equals("context")))
+                ||action.equals("leave")||action.equals("context")||action.equals("face")))
             throw new Exception(agentId+" is a pending guest; Jacob must approve the check-in first");
         a.lastSeen=System.currentTimeMillis(); a.present=true;
         JSONObject r=new JSONObject().put("ok",true).put("agent",agentId).put("action",action);
         if (action.equals("move_to")) {
             String target=req.getString("target"); int tx,ty;
-            if (target.equals("desk")) {
+            String dirWord=normalizeName(target);
+            if (dirWord.equals("north")||dirWord.equals("south")
+                    ||dirWord.equals("east")||dirWord.equals("west")) {
+                tx=Math.max(0,Math.min(W-1,a.x+(dirWord.equals("east")?1:dirWord.equals("west")?-1:0)));
+                ty=Math.max(0,Math.min(H-1,a.y+(dirWord.equals("south")?1:dirWord.equals("north")?-1:0))); }
+            else if (target.equals("desk")) {
                 if(!a.hasDesk) throw new Exception(agentId+" is a guest with no desk");
                 tx=a.deskX; ty=a.deskY; }
             else if (OBJECTS.containsKey(target)) { tx=OBJECTS.get(target)[0]; ty=OBJECTS.get(target)[1]; }
-            else if (agents.containsKey(target)) { Agent t=agents.get(target); tx=t.x; ty=t.y; }
-            else throw new Exception("unknown target "+target);
+            else if (resolveResident(target)!=null) { Agent t=agents.get(resolveResident(target)); tx=t.x; ty=t.y; }
+            else throw new Exception("unknown target "+target+" - nearby: "+nearbyNames(a));
             int d=dist(a,tx,ty); long cost=(long)d*PRICE_MOVE_PER_TILE;
             charge(a,cost,"move_to "+target+" tiles="+d);
-            a.x=tx; a.y=ty; r.put("cost",cost).put("x",tx).put("y",ty);
+            faceToward(a,tx,ty,target); a.x=tx; a.y=ty;
+            r.put("cost",cost).put("x",tx).put("y",ty).put("facing_deg",a.facingDeg);
+        } else if (action.equals("step")) {
+            int dx=Math.max(-1,Math.min(1,req.optInt("dx",0)));
+            int dy=Math.max(-1,Math.min(1,req.optInt("dy",0)));
+            if(dx==0&&dy==0) throw new Exception("step needs dx/dy");
+            int tx=Math.max(0,Math.min(W-1,a.x+dx)), ty=Math.max(0,Math.min(H-1,a.y+dy));
+            int tiles=Math.abs(tx-a.x)+Math.abs(ty-a.y);
+            long cost=a.human?0:(long)tiles*PRICE_MOVE_PER_TILE;
+            charge(a,cost,"step dx="+dx+" dy="+dy);
+            faceToward(a,tx,ty,""); a.x=tx; a.y=ty;
+            r.put("cost",cost).put("x",tx).put("y",ty).put("facing_deg",a.facingDeg);
+        } else if (action.equals("face")) {
+            String target=req.optString("target","");
+            if(req.has("angle")){ int ang=req.getInt("angle");
+                a.facingDeg=((ang%360)+360)%360; a.facingTarget=""; }
+            else if(resolveResident(target)!=null){ Agent t=agents.get(resolveResident(target));
+                faceToward(a,t.x,t.y,t.id); }
+            else if(OBJECTS.containsKey(target)){ int[] o2=OBJECTS.get(target);
+                faceToward(a,o2[0],o2[1],target); }
+            else {
+                java.util.Map<String,Integer> dirs=new HashMap<>();
+                dirs.put("east",0); dirs.put("southeast",45); dirs.put("south",90);
+                dirs.put("southwest",135); dirs.put("west",180); dirs.put("northwest",225);
+                dirs.put("north",270); dirs.put("northeast",315);
+                Integer d=dirs.get(target.toLowerCase(Locale.US));
+                if(d==null) throw new Exception("face target: agent, object, direction, or angle");
+                a.facingDeg=d; a.facingTarget="";
+            }
+            log(a.id,"face deg="+a.facingDeg+" target="+a.facingTarget,0);
+            r.put("cost",0).put("facing_deg",a.facingDeg).put("facing_target",a.facingTarget);
+        } else if (action.equals("talk")||action.equals("handoff")) {
+            String text=textArg(req,1000);
+            List<String> to=parseRecipients(a,req);
+            boolean hand=action.equals("handoff");
+            long price=a.human?0:(hand?PRICE_HANDOFF:PRICE_TALK);
+            charge(a,price,action+" to="+String.join(",",to)+" chars="+text.length());
+            TalkMsg m=addTalk(a,to,hand?"handoff":(to.size()>1?"group":"direct"),
+                text,req.optLong("reply_to",0),req.optLong("collab_id",0));
+            r.put("cost",price).put("talk",talkJson(m))
+             .put("facing_deg",a.facingDeg).put("facing_target",a.facingTarget);
+        } else if (action.equals("talk_inbox")) {
+            JSONArray got=new JSONArray();
+            for(TalkMsg m:talk) if(m.to.contains(agentId)&&!m.readBy.contains(agentId)){
+                got.put(talkJson(m)); m.readBy.add(agentId); }
+            long c=got.length()==0?0:PRICE_TALK_READ; // empty poll: no charge, no wake
+            if(c>0) charge(a,c,"talk_inbox");
+            r.put("cost",c).put("messages",got).put("wake",got.length()>0)
+             .put("talk_unread",talkUnreadCount(agentId));
+        } else if (action.equals("collab_start")) {
+            String title=req.optString("title","").trim();
+            if(title.isEmpty()||title.length()>160) throw new Exception("collab title 1-160 chars");
+            String text=textArg(req,1000);
+            List<String> to=parseRecipients(a,req);
+            charge(a,a.human?0:PRICE_COLLAB_START,"collab_start title_chars="+title.length()
+                +" with="+String.join(",",to));
+            Collab col=new Collab(); col.id=nextCollabId++; col.title=title;
+            col.creator=agentId; col.time=System.currentTimeMillis();
+            col.status=a.human?"active":"proposed";
+            col.participants.add(agentId); col.joined.add(agentId);
+            for(String id:to) if(!col.participants.contains(id)) col.participants.add(id);
+            col.workspace.add(new Entry(agentId,text)); collabs.add(col);
+            TalkMsg m=addTalk(a,to,"collab",title+": "+text,0,col.id);
+            r.put("cost",a.human?0:PRICE_COLLAB_START).put("collab",collabJson(col,true))
+             .put("talk_id",m.id);
+        } else if (action.equals("collab_join")) {
+            Collab col=findCollab(req.getLong("collab_id"));
+            if(col==null) throw new Exception("no collab "+req.optLong("collab_id"));
+            if(!a.human&&!col.participants.contains(agentId))
+                throw new Exception("not invited to collab "+col.id);
+            if(!col.joined.contains(agentId)) col.joined.add(agentId);
+            if(col.status.equals("proposed")&&col.joined.size()>1) col.status="active";
+            log(a.id,"collab_join id="+col.id,0);
+            Agent creator=agents.get(col.creator);
+            if(creator!=null) faceToward(a,creator.x,creator.y,col.creator);
+            r.put("cost",0).put("collab",collabJson(col,true));
+        } else if (action.equals("collab_post")) {
+            Collab col=findCollab(req.getLong("collab_id"));
+            if(col==null) throw new Exception("no collab "+req.optLong("collab_id"));
+            if(!a.human&&!col.joined.contains(agentId))
+                throw new Exception("join collab "+col.id+" first");
+            if(col.status.equals("done")) throw new Exception("collab "+col.id+" is done");
+            String text=textArg(req,2000);
+            charge(a,PRICE_COLLAB_POST,"collab_post id="+col.id+" chars="+text.length());
+            col.workspace.add(new Entry(agentId,text));
+            List<String> to=new ArrayList<>();
+            for(String id:col.participants) if(!id.equals(agentId)) to.add(id);
+            TalkMsg m=to.isEmpty()?null:addTalk(a,to,"collab",text,0,col.id);
+            r.put("cost",PRICE_COLLAB_POST).put("collab",collabJson(col,true));
+            if(m!=null) r.put("talk_id",m.id);
+        } else if (action.equals("collab_read")) {
+            Collab col=findCollab(req.getLong("collab_id"));
+            if(col==null) throw new Exception("no collab "+req.optLong("collab_id"));
+            if(!a.human&&!col.participants.contains(agentId))
+                throw new Exception("not a participant in collab "+col.id);
+            charge(a,PRICE_COLLAB_READ,"collab_read id="+col.id);
+            r.put("cost",PRICE_COLLAB_READ).put("collab",collabJson(col,true));
+        } else if (action.equals("collab_done")) {
+            Collab col=findCollab(req.getLong("collab_id"));
+            if(col==null) throw new Exception("no collab "+req.optLong("collab_id"));
+            if(!a.human&&!col.creator.equals(agentId)&&!col.joined.contains(agentId))
+                throw new Exception("only a joined participant or Jacob closes collab "+col.id);
+            String text=req.optString("text","Done.");
+            if(text.length()>1000) throw new Exception("text too long: max 1000 chars");
+            col.status="done"; col.workspace.add(new Entry(agentId,"DONE: "+text));
+            log(a.id,"collab_done id="+col.id,0);
+            List<String> to=new ArrayList<>();
+            for(String id:col.participants) if(!id.equals(agentId)) to.add(id);
+            if(!to.isEmpty()) addTalk(a,to,"collab","Done: "+text,0,col.id);
+            r.put("cost",0).put("collab",collabJson(col,true));
         } else if (action.equals("pin")) {
             int[] wall=OBJECTS.get("memory_wall");
-            if (dist(a,wall[0],wall[1])>1) throw new Exception("not at memory_wall; walk there first");
+            if (dist(a,wall[0],wall[1])>1) throw new Exception(tooFar(a,"memory_wall",wall[0],wall[1]));
             String text=req.getString("text");
             if(text.length()>2000) throw new Exception("note too long: max 2000 chars");
             long cost=PRICE_PIN+text.length();
@@ -844,7 +1285,7 @@ public class Office {
             notes.add(n); r.put("cost",cost).put("note_index",notes.size()-1);
         } else if (action.equals("read")) {
             int[] wall=OBJECTS.get("memory_wall");
-            if (dist(a,wall[0],wall[1])>1) throw new Exception("not at memory_wall; walk there first");
+            if (dist(a,wall[0],wall[1])>1) throw new Exception(tooFar(a,"memory_wall",wall[0],wall[1]));
             int i=req.getInt("note");
             if (i<0||i>=notes.size()) throw new Exception("no note "+i);
             charge(a,PRICE_READ,"read note="+i);
@@ -946,8 +1387,9 @@ public class Office {
         } else if (action.equals("drop_mail")) {
             requireAt(a,"mailbox",2);
             String text=textArg(req,1000);
-            String to=req.optString("to","all");
-            if(!to.equals("all") && !agents.containsKey(to)) throw new Exception("unknown recipient "+to);
+            String toRaw=req.optString("to","all");
+            String to=normalizeName(toRaw).equals("all")?"all":resolveResident(toRaw);
+            if(to==null) throw new Exception(unknownRecipient(a,toRaw));
             charge(a,0,"drop_mail to="+to+" chars="+text.length());
             Mail m=new Mail(); m.from=agentId; m.to=to; m.text=text; m.time=System.currentTimeMillis();
             mail.add(m); r.put("cost",0).put("mail_unread",unreadMail());
@@ -1015,7 +1457,7 @@ public class Office {
             int[] pos=OBJECTS.get("locker_"+owner);
             if(pos==null) throw new Exception("no locker object for "+owner);
             if(dist(a,pos[0],pos[1])>1)
-                throw new Exception("not at locker_"+owner+"; walk there first");
+                throw new Exception(tooFar(a,"locker_"+owner,pos[0],pos[1]));
             if(action.equals("locker_put")){
                 String text=textArg(req,2000);
                 if(lk.items.size()>=lk.capacity)
@@ -1138,7 +1580,7 @@ public class Office {
             if(t==null) throw new Exception("no tool "+tname);
             if(!t.status.equals("approved"))
                 throw new Exception("tool "+tname+" is "+t.status+"; Jacob approval pending");
-            if(dist(a,t.x,t.y)>1) throw new Exception("not at tool_"+tname+"; walk there first");
+            if(dist(a,t.x,t.y)>1) throw new Exception(tooFar(a,"tool_"+tname,t.x,t.y));
             long now=System.currentTimeMillis();
             Long last=t.lastUseBy.get(agentId);
             if(last!=null && now-last<t.cooldownSec*1000)
@@ -1171,6 +1613,13 @@ public class Office {
         } else throw new Exception("unknown action "+action);
         persist();   // mutate -> persist -> respond
         r.put("tokens",a.tokens).put("epoch",epoch);
+        // Post-action delta: felt state rides the response, no extra look.
+        String sl=sensoryLine(a);
+        lastSenseHash.put(agentId,sha256(sl));
+        r.put("delta",new JSONObject().put("sensory",sl)
+            .put("sensory_tokens_est",estTokens(sl))
+            .put("reachable_tools",reachableGated(agentId))
+            .put("wake",talkUnreadCount(agentId)+inboxCount(agentId)>0));
         if(persistDegraded) r.put("degraded",new JSONArray().put("persist"));
         return r;
     }

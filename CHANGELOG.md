@@ -4,6 +4,54 @@ All versions below shipped to the Stick on 2026-12-20, except v0.6.x (2026-12-21
 are verified against the Java source at each version's ship; design docs in
 `architecture/` and `visuals/` record the reasoning.
 
+## Unreleased — refusal guardrails for small local models, 2026-12-22 (not yet shipped to the Stick)
+
+Recovery cue in too-far refusals (`too far: memory_wall (6E4N) -
+try move east`; direction server-computed from the delta, larger
+axis wins; replaces `- walk there first`, still felt/uncharged).
+Runner: adaptive `/no_think` (ON normally; one capped-`max_tokens`
+thinking turn after 2 consecutive server refusals or an exact
+repeated verb, then back ON) and one tool call per turn enforced
+(first executes, extras dropped with `Only ran the first action;
+one per turn.`). Schemas: static NSEW direction enum, no dynamic
+per-tick name enums (cache churn); server-side fuzzy name match
+strips ` (2E)`-style cue suffixes, punctuation, case;
+ambiguous/unmatched names refuse felt, naming valid nearby names.
+Evidence (LM Studio on desktop-nbpjhtc, separate from hog, whose LM
+Studio is token-gated; 2026-12-22 ~01:52 ET): Qwen2.5-3B 12.5 tok/s,
+warm TTFT 0.27s, valid tool calls but 3/turn + empty arg +
+confabulated door; Qwen3-4B `/no_think` 10.2 tok/s, warm TTFT
+0.75s, single correct calls, `Kai (2E)` name leak; DeepSeek-R1-
+Qwen3-8B 4.9 tok/s, ~73s load TTFT, not worth it there; Nomic
+embed 3 inputs/4.08s incl. load. Spec + Gemini handoff:
+`docs/SENSORY-REACH.md`. Version: no bump in this docs pass —
+behavior patches ship as a patch bump when installed (cf. v0.6.1/
+v0.6.2); bump `Office.VERSION` to 0.8.1 in the code lane and
+re-title this entry at ship.
+
+## v0.8.0 sensory packet + reach-gated tools + safeguards, 2026-12-22 (shipped to Stick, epoch 24)
+
+`office_sense` compact packet (~37 est. tokens, relative cues,
+"Same quiet room." unchanged delta, wake flag); `tools/list`
+reach-filtered (33/48 far, furniture only in reach) with server-side
+felt refusals; act responses bundle delta; empty polls free/no-wake.
+Bugs: look gap_ms, outbox NPE, inbox presence-faking, empty talk
+charge. Spec: `docs/SENSORY-REACH.md`; tests `tests/SensoryGateTest.java`.
+Safeguards (pre-install): `?tools=all` / `X-Office-Tools: all` full-list
+mode for prompt-cache-stable clients (enforcement unchanged), runner
+`tools_mode` gated|all with per-turn schema/cache journal metrics,
+listChanged re-list + stale-refusal recovery (retry only if present and
+reachable, never blind-retry charged acts), wake floor (explicit nudge
+via `POST /nudge` / inbox `nudge:true` always wakes; idle wake default
+6h; goal deadline), measurement harness `runner/measure_tools.py`.
+Mock walk verdict: on cached APIs (cached weight 0.1) busts outweigh
+schema savings (gated 12,677 vs all 5,761 effective prefix tokens over
+desk->wall->locker->cooler->desk, 1 turn/stop) so all-cached is the
+default recommendation there; gating wins with no cache discount or
+~30 turns/stop. Live walk confirmed mock: gated 34/35/37/33 tools,
+schema 2666/2754/2852/2586 vs all 48/3722; refusal uncharged; nudge
+wakes live. Balances preserved exact at install.
+
 ## Unreleased — security/docs pass, 2026-12-21 (not yet shipped to the Stick)
 
 Boundary documented in `SECURITY.md`: Stick binds all interfaces on
@@ -21,6 +69,33 @@ longer routes); constant-time token-hash comparison; single
 stored office token on Jacob actions, runner adopts rotated check-in
 tokens, legacy gateway binds loopback by default. Overnight soak
 result recorded in `docs/SOAK.md`.
+
+Host side, same night: **Boss's Office phone app v0.3.2** — fixed the
+stuck-loading hang (baked-in default LAN IP on the wrong subnet, TCP
+timeout behind an indeterminate bar, zero requests reaching the
+companion). No baked-in IP now: first launch auto-discovers the
+companion on the phone's /24 (port 8772, verified 303 → `/login`),
+saves it, and an 8s load watchdog turns any stale address into a
+Find on Wi-Fi / Change address dialog. Reproducible for every
+install; long-press still edits the address manually.
+
+Host side, same night: **BYOK hire/fire** in the Boss's Office
+(`/hire`) — one reproducible create-agent flow for every user:
+provider presets (incl. Anthropic/Gemini OpenAI-compat) + key into
+the private store, seat/identity/token, pending-approval payroll
+hold, approve/suspend, and confirm-gated fire (archive seat, off
+payroll, stored key+token deleted, balance/locker kept for rehire).
+Guide `runner/BYOK-HIRE-FIRE.md`; companion tests 7/7.
+
+Host side, same night: **Gemini OAuth identity** in the proxy, like
+Claude and reproducible for every user — Gemini app user-bound relay
+redirect family (`oauth-redirect.googleusercontent.com/r/user_bound_custom-mcp-*`
+plus sandbox/test `/r/`+`/a/`), Gemini CLI loopback, Enterprise and
+Antigravity callbacks, predefined client `scrappy-office-gemini`,
+meta-refresh consent interstitial for the relay (CSP `form-action`
+redirect-chain block), Gemini-only compat scopes, non-rotating
+refresh (Google persistent linking). Packet `docs/GEMINI-MOVE-IN.md`;
+proxy tests 5/5.
 
 ## v0.6.2 — 2026-12-21
 
@@ -251,3 +326,16 @@ First acts the same night: Muse walked to the wall (−100), pinned
 "First note. Remembering costs tokens here. Forgetting is free." (−182),
 set a status, walked back. Balance 10,000 → 9,593. State was in-memory in
 v0.1 — process death meant amnesia and a free refill, which v0.2 fixed.
+
+## v0.7.0 — talk state + Jacob control, 2026-12-21 night
+
+Agents turn heads freely (`office_face`, free, visible gaze tick),
+speak any time anywhere (`office_talk` direct/group/all 20,
+`office_talk_inbox` 10, `office_handoff` 20), and collaborate in
+shared workspaces (`office_collab_*` start 50/post 20/read 10,
+join/done free; Jacob-started active, agent-started proposed until
+joined). Talk lands in talk + bridge inboxes so autonomous ticks wake
+to it; runner prompt permits spontaneous talk/collab within cap, no
+spam. 47 MCP tools. Boss's Office `/control`: Jacob joystick/step,
+face/walk, talk, status, pin, request collab — PIN+CSRF, reproducible
+every install. Guide `docs/TALK.md`.

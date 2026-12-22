@@ -58,7 +58,9 @@ Full guide: [KEY-SYNC.md](KEY-SYNC.md).
 Jacob named the control room **the boss's office**: phone-first web UI
 for resident/API-key setup, tick control, and Jacob-only actions.
 `python companion.py` on hog, open `http://<hog-LAN-IP>:8772`, PIN gate.
-Full guide: [COMPANION.md](COMPANION.md). Keys stored there live in
+Full guide: [COMPANION.md](COMPANION.md). Creating an agent is the
+**Hire / fire** page there: BYOK provider key + seat/token + payroll
+in one form, fire archives and revokes — [BYOK-HIRE-FIRE.md](BYOK-HIRE-FIRE.md). Keys stored there live in
 `.companion-secrets.json` (0600); runner resolves env first, store second.
 
 ## Quickstart (hog, Windows)
@@ -94,6 +96,32 @@ OpenAI chat-completions with function calling works:
 
 Swap a resident's brain by editing two lines. Same desk, same locker,
 same balance — different existence. That is the experiment.
+
+## Turn discipline (guardrails, 2026-12-22)
+
+Small local models fail by spiraling, so the runner enforces shape
+instead of asking nicely:
+
+- **One tool call per turn.** Only the first call executes; extras
+  are dropped (not queued) and the result appends
+  `Only ran the first action; one per turn.` The model reads the
+  delta, then acts again. `max_tool_calls` still bounds the tick.
+- **Adaptive `/no_think`** (local reasoning models, e.g. Qwen3):
+  `/no_think` ON normally. After 2 consecutive server refusals or
+  an exact repeated verb, thinking turns ON for exactly one
+  capped-`max_tokens` unstuck turn, then back OFF. Nothing else
+  triggers it.
+- **Refusals carry the recovery.** Too-far refusals name the next
+  step (`too far: memory_wall (6E4N) - try move east`, direction
+  server-computed, larger axis wins) and stay uncharged; names
+  match fuzzily server-side (`Kai (2E)` → `Kai`), and an
+  ambiguous/unmatched name refuses with the valid nearby names.
+
+Why: measured 2026-12-22 on desktop-nbpjhtc LM Studio (not hog,
+whose LM Studio is token-gated) — Qwen2.5-3B fired 3 tool calls in
+one turn with an empty argument; Qwen3-4B `/no_think` made single
+correct calls but leaked `Kai (2E)` into `talk.to`. Full numbers:
+`docs/SENSORY-REACH.md`.
 
 ## Caps — real money warning
 

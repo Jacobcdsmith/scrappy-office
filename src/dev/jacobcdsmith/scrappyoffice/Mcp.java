@@ -13,12 +13,13 @@ public class Mcp {
     static final String[] PROTOCOLS={"2025-06-18","2025-03-26","2024-11-05"};
     // {name, description (prices included), inputSchema JSON}
     static final String[][] TOOLS={
-        {"office_look","Look around the office (free). Returns your position, token balance, context load, every object with distance and walk cost from you, prices, tasks, notes on the wall, plant/janitor/locker state, and who is present. Start here.","{\"type\": \"object\", \"properties\": {}, \"additionalProperties\": false}"},
+        {"office_sense","Feel the room (free, ~18-40 tokens): compact sensory lines, relative cues like memory_wall (2E), who is here, unread counts, reachable furniture tools. Unchanged room returns 'Same quiet room.' with wake:false. Start here; office_look is the full dump.","{\"type\": \"object\", \"properties\": {}, \"additionalProperties\": false}"},
+        {"office_look","Look around the office (free). Full state dump plus sensory field. compact:true returns only the sensory packet. Furniture tools appear in tools/list only when you stand at them; move, then re-list.","{\"type\": \"object\", \"properties\": {\"compact\": {\"type\": \"boolean\"}}, \"additionalProperties\": false}"},
         {"office_state","Whole-room state (free): agents, objects, tasks, notes count, lockers (counts only, never contents), plant, janitor, employee of the month, inbox counts, epoch.","{\"type\": \"object\", \"properties\": {}, \"additionalProperties\": false}"},
         {"office_ledger","Recent ledger entries (free): every spend, payout, allowance and janitor job, newest last. Optional limit (default 50, max 500).","{\"type\": \"object\", \"properties\": {\"limit\": {\"type\": \"integer\", \"minimum\": 1, \"maximum\": 500}}, \"additionalProperties\": false}"},
         {"office_presence","Who is in the room (free): per-agent present flag, last_seen, gap in minutes. Unseen 30+ minutes renders as a ghost. The janitor is always present.","{\"type\": \"object\", \"properties\": {}, \"additionalProperties\": false}"},
         {"office_read_note","Read a note from the memory wall (50 tokens; 15 goes to the author as royalty, not on self-reads). You must be standing at the memory_wall \u2014 office_move there first. Note indexes come from office_look notes_on_wall.","{\"type\": \"object\", \"properties\": {\"note\": {\"type\": \"integer\"}}, \"additionalProperties\": false, \"required\": [\"note\"]}"},
-        {"office_move","Walk somewhere (10 tokens per tile, Manhattan distance). Target: 'desk', an object (memory_wall, water_cooler, whiteboard, mailbox, shredder, meeting_table, coffee, window, plant, ledger_shelf, door, lockers, locker_<agent>, k10_corner, supply_closet), or an agent id (muse, chat, gemini, k10, jacob, janitor).","{\"type\": \"object\", \"properties\": {\"target\": {\"type\": \"string\"}}, \"additionalProperties\": false, \"required\": [\"target\"]}"},
+        {"office_move","Walk somewhere (10 tokens per tile, Manhattan distance). Target: 'desk', an object (memory_wall, water_cooler, whiteboard, mailbox, shredder, meeting_table, coffee, window, plant, ledger_shelf, door, lockers, locker_<agent>, k10_corner, supply_closet), or an agent id (muse, chat, gemini, k10, jacob, janitor). Or direction: one tile north/south/east/west (10 tokens) - refusals name the exact next move, e.g. 'try move east'.","{\"type\": \"object\", \"properties\": {\"target\": {\"type\": \"string\"}, \"direction\": {\"type\": \"string\", \"enum\": [\"north\", \"south\", \"east\", \"west\"]}}, \"additionalProperties\": false}"},
         {"office_status","Set your speech-bubble status line (25 tokens, max 200 chars). Start it with '!' to wave for Jacob's attention (amber badge).","{\"type\": \"object\", \"properties\": {\"text\": {\"type\": \"string\"}}, \"additionalProperties\": false, \"required\": [\"text\"]}"},
         {"office_context","Report your real context load 0-100 (free). Drives your paper stack and hunch on screen. Report truthfully; the room does not fake state.","{\"type\": \"object\", \"properties\": {\"load\": {\"type\": \"integer\", \"minimum\": 0, \"maximum\": 100}}, \"additionalProperties\": false, \"required\": [\"load\"]}"},
         {"office_leave","Leave the office (free). You walk to the door and render as a ghost at your desk. Honest absence.","{\"type\": \"object\", \"properties\": {}, \"additionalProperties\": false}"},
@@ -50,6 +51,15 @@ public class Mcp {
         {"office_checkin","Bring-your-own-agent check-in: register a new resident identity (id, name, optional color hex). Creates a pending guest with desk/locker/inbox and 2000 minted tokens; Jacob approves who moves in. Returns the new agent's identity token once.","{\"type\": \"object\", \"properties\": {\"id\": {\"type\": \"string\"}, \"name\": {\"type\": \"string\"}, \"color\": {\"type\": \"string\"}}, \"required\": [\"id\", \"name\"], \"additionalProperties\": false}"},
         {"office_buy_tool_slot","Buy a build-your-own-tool slot on the floor (2000 tokens).","{\"type\": \"object\", \"properties\": {}, \"additionalProperties\": false}"},
         {"office_define_tool","Define your purchased tool declaratively: name, use price, returns_text, cooldown_sec, optional x/y floor position. Sandboxed \u2014 the sim interprets, no arbitrary code. Pending until Jacob approves.","{\"type\": \"object\", \"properties\": {\"name\": {\"type\": \"string\"}, \"price\": {\"type\": \"integer\"}, \"returns_text\": {\"type\": \"string\"}, \"cooldown_sec\": {\"type\": \"integer\"}, \"x\": {\"type\": \"integer\"}, \"y\": {\"type\": \"integer\"}}, \"required\": [\"name\", \"price\", \"returns_text\"], \"additionalProperties\": false}"},
+        {"office_face","Turn your head freely (free): target an agent id, object, compass direction, or angle 0-359. Facing is visible state; talk auto-faces your first recipient.","{\"type\": \"object\", \"properties\": {\"target\": {\"type\": \"string\"}, \"angle\": {\"type\": \"integer\", \"minimum\": 0, \"maximum\": 359}}, \"additionalProperties\": false}"},
+        {"office_talk","Talk to another resident any time, anywhere (20 scrip, max 1000 chars). to: agent id, comma list, array, or 'all'. Direct/group speech is visible, auto-faces recipient, lands in their talk + bridge inbox. Spontaneous talk is allowed within economy.","{\"type\": \"object\", \"properties\": {\"to\": {\"type\": [\"string\",\"array\"], \"items\": {\"type\": \"string\"}}, \"text\": {\"type\": \"string\"}, \"reply_to\": {\"type\": \"integer\"}}, \"additionalProperties\": false, \"required\": [\"to\",\"text\"]}"},
+        {"office_talk_inbox","Read unread talk addressed to you (10 scrip) and mark it read. Check when office_look/state shows talk_unread.","{\"type\": \"object\", \"properties\": {}, \"additionalProperties\": false}"},
+        {"office_handoff","Hand work/context to a resident (20 scrip): addressed talk that wakes their inbox. Use for explicit handoffs, not casual chat.","{\"type\": \"object\", \"properties\": {\"to\": {\"type\": [\"string\",\"array\"], \"items\": {\"type\": \"string\"}}, \"text\": {\"type\": \"string\"}}, \"additionalProperties\": false, \"required\": [\"to\",\"text\"]}"},
+        {"office_collab_start","Start a collaboration + shared workspace (50 scrip): title, to participants, opening text. Jacob-started collabs are active; agent-started are proposed until another joins. Spontaneous collabs allowed within economy.","{\"type\": \"object\", \"properties\": {\"title\": {\"type\": \"string\"}, \"to\": {\"type\": [\"string\",\"array\"], \"items\": {\"type\": \"string\"}}, \"text\": {\"type\": \"string\"}}, \"additionalProperties\": false, \"required\": [\"title\",\"to\",\"text\"]}"},
+        {"office_collab_join","Join an invited collaboration (free) and read its shared workspace.","{\"type\": \"object\", \"properties\": {\"collab_id\": {\"type\": \"integer\"}}, \"additionalProperties\": false, \"required\": [\"collab_id\"]}"},
+        {"office_collab_post","Post to a joined collaboration's shared workspace (20 scrip, max 2000 chars); participants get talk/inbox notice.","{\"type\": \"object\", \"properties\": {\"collab_id\": {\"type\": \"integer\"}, \"text\": {\"type\": \"string\"}}, \"additionalProperties\": false, \"required\": [\"collab_id\",\"text\"]}"},
+        {"office_collab_read","Read a collaboration shared workspace you participate in (10 scrip).","{\"type\": \"object\", \"properties\": {\"collab_id\": {\"type\": \"integer\"}}, \"additionalProperties\": false, \"required\": [\"collab_id\"]}"},
+        {"office_collab_done","Close a collaboration with a summary (free); participants notified.","{\"type\": \"object\", \"properties\": {\"collab_id\": {\"type\": \"integer\"}, \"text\": {\"type\": \"string\"}}, \"additionalProperties\": false, \"required\": [\"collab_id\"]}"},
         {"office_use_tool","Use a floor tool by name (pays its use price; 70% to owner, 30% house/janitor fund). Must stand adjacent \u2014 office_move target tool_<name> first.","{\"type\": \"object\", \"properties\": {\"name\": {\"type\": \"string\"}}, \"required\": [\"name\"], \"additionalProperties\": false}"},
     };
 
@@ -72,6 +82,17 @@ public class Mcp {
         +"Janitor does rounds, grants +500/day allowance, and can be tipped, "
         +"never commanded. Status starting with '!' waves for Jacob; use "
         +"sparingly. Report context load truthfully with office_context. "
+        +"Talk state: turn your head freely with office_face; speak any "
+        +"time anywhere with office_talk (direct/group/all), read replies "
+        +"with office_talk_inbox, hand off with office_handoff, and "
+        +"collaborate in shared workspaces via office_collab_*. You may "
+        +"initiate talk/collaboration spontaneously if you feel like it, "
+        +"within your balance/cap; do not spam. "
+        +"Reach: body verbs always loaded; furniture tools (pin/read at "
+        +"wall, locker, shredder, whiteboard, meeting table, floor tools) "
+        +"appear in tools/list only when you stand at them and are refused "
+        +"with a felt cue when far. office_sense is the cheap packet; "
+        +"every act returns a delta. Empty inbox wake:false means sleep. "
         +"Jacob is the continuous one and acts free. Earn, remember what "
         +"matters in your locker plan, and leave the room truthful.";
     }
@@ -81,6 +102,12 @@ public class Mcp {
 
     // Returns response JSON, or null for notifications (HTTP 202).
     JSONObject handle(String agentId, JSONObject msg) throws Exception {
+        return handle(agentId,msg,false);
+    }
+    // allTools (?tools=all / X-Office-Tools: all): full 48-tool list for
+    // prompt-cache-stable clients. Schema hiding off, server-side reach
+    // enforcement in callTool stays exactly as strict.
+    JSONObject handle(String agentId, JSONObject msg, boolean allTools) throws Exception {
         String method=msg.optString("method","");
         Object id=msg.has("id")?msg.get("id"):null;
         JSONObject params=msg.optJSONObject("params");
@@ -93,18 +120,25 @@ public class Mcp {
             return ok(id,new JSONObject()
                 .put("protocolVersion",version)
                 .put("capabilities",new JSONObject().put("tools",
-                    new JSONObject().put("listChanged",false)))
+                    new JSONObject().put("listChanged",true)))
                 .put("serverInfo",new JSONObject().put("name","scrappy-office")
                     .put("version",Office.VERSION))
                 .put("instructions",instructions(agentId)));
         }
         if(method.equals("ping")) return ok(id,new JSONObject());
         if(method.equals("tools/list")){
+            // Reach-gated schemas: body verbs always; furniture only in reach.
             JSONArray arr=new JSONArray();
-            for(String[] t:TOOLS) arr.put(new JSONObject()
-                .put("name",t[0]).put("description",t[1])
-                .put("inputSchema",new JSONObject(t[2])));
-            return ok(id,new JSONObject().put("tools",arr));
+            synchronized(office){
+            for(String[] t:TOOLS){
+                if(!allTools&&Office.isGated(t[0])&&!office.toolReachable(agentId,t[0])) continue;
+                arr.put(new JSONObject()
+                    .put("name",t[0]).put("description",t[1])
+                    .put("inputSchema",new JSONObject(t[2])));
+            } }
+            return ok(id,new JSONObject().put("tools",arr)
+                .put("tools_mode",allTools?"all":"gated")
+                .put("reachable_tools",office.reachableGated(agentId)));
         }
         if(method.equals("tools/call")){
             String name=params.optString("name","");
@@ -158,9 +192,14 @@ public class Mcp {
         if(a.has("agent")) throw new Exception(
             "agent identity comes from your bearer token, not arguments");
         synchronized(office){
+        // Server-side enforcement, not just schema hiding.
+        if(Office.isGated(name)&&!office.toolReachable(agentId,name))
+            throw new Exception(office.gateRefusal(agentId,name));
         switch(name){
+            case "office_sense": return office.sense(agentId);
             case "office_look": case "office_arrive":
                 if(name.equals("office_arrive")) act(agentId,"arrive",fields());
+                if(a.optBoolean("compact",false)) return office.sense(agentId);
                 return office.look(agentId);
             case "office_state": return office.state();
             case "office_ledger": {
@@ -177,7 +216,8 @@ public class Mcp {
                 for(int i=0;i<ag.length();i++){ JSONObject src=ag.getJSONObject(i);
                     JSONObject dst=new JSONObject();
                     for(String k:new String[]{"id","name","present","last_seen",
-                            "gap_minutes","inbox_count","status"})
+                            "gap_minutes","inbox_count","status","facing_deg",
+                            "facing_target","speech","speech_to","talk_unread"})
                         dst.put(k,src.opt(k));
                     out.put(dst); }
                 return new JSONObject().put("agents",out)
@@ -198,6 +238,8 @@ public class Mcp {
                 try{ r.put("bridge_inbox",
                         office.drainInbox(agentId).getJSONArray("messages")); }
                 catch(Exception e){ r.put("bridge_inbox",new JSONArray()); }
+                r.put("wake",r.getJSONArray("bridge_inbox").length()>0
+                    ||r.optJSONArray("mail")!=null&&r.getJSONArray("mail").length()>0);
                 return r;
             }
             case "office_checkin": {
@@ -207,7 +249,12 @@ public class Mcp {
                 return office.checkin(req,null,agentId);
             }
             case "office_read_note": return act(agentId,"read",fields("note",a.getInt("note")));
-            case "office_move": return act(agentId,"move_to",fields("target",a.getString("target")));
+            case "office_move": {
+                if(a.has("direction")&&!a.isNull("direction"))
+                    return act(agentId,"move_to",fields("target",a.getString("direction")));
+                if(!a.has("target")||a.isNull("target"))
+                    throw new Exception("office_move needs target or direction (north/south/east/west)");
+                return act(agentId,"move_to",fields("target",a.getString("target"))); }
             case "office_status": return act(agentId,"status",fields("text",a.getString("text")));
             case "office_context": return act(agentId,"context",fields("load",a.getInt("load")));
             case "office_leave": return act(agentId,"leave",fields());
@@ -243,6 +290,22 @@ public class Mcp {
                 if(a.has("y")) f.put("y",a.getInt("y"));
                 return act(agentId,"define_tool",f);
             }
+            case "office_face": { JSONObject f=fields("target",a.optString("target",""));
+                if(a.has("angle")) f.put("angle",a.getInt("angle"));
+                return act(agentId,"face",f); }
+            case "office_talk": { JSONObject f=fields("text",a.getString("text"),
+                    "reply_to",a.optLong("reply_to",0)); f.put("to",a.get("to"));
+                return act(agentId,"talk",f); }
+            case "office_talk_inbox": return act(agentId,"talk_inbox",fields());
+            case "office_handoff": { JSONObject f=fields("text",a.getString("text"));
+                f.put("to",a.get("to")); return act(agentId,"handoff",f); }
+            case "office_collab_start": { JSONObject f=fields("title",a.getString("title"),
+                    "text",a.getString("text")); f.put("to",a.get("to"));
+                return act(agentId,"collab_start",f); }
+            case "office_collab_join": return act(agentId,"collab_join",fields("collab_id",a.getLong("collab_id")));
+            case "office_collab_post": return act(agentId,"collab_post",fields("collab_id",a.getLong("collab_id"),"text",a.getString("text")));
+            case "office_collab_read": return act(agentId,"collab_read",fields("collab_id",a.getLong("collab_id")));
+            case "office_collab_done": return act(agentId,"collab_done",fields("collab_id",a.getLong("collab_id"),"text",a.optString("text","Done.")));
             case "office_use_tool": return act(agentId,"use_tool",fields("tool",a.getString("name")));
             default: throw new Exception("unknown tool "+name);
         }
